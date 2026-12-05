@@ -78,7 +78,7 @@ export default function App({ Component, pageProps }: AppProps) {
           <div className={`${inclusiveSans.className} ${inclusiveSans.variable}`}>
             <Component {...pageProps} />
 
-            {router.pathname !== "/checkout" && (
+            {router.pathname !== "/checkout" && router.pathname !== "/" && (
               <FloatingCartButton onClick={() => setIsCartOpen(true)} />
             )}
 

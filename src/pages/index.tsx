@@ -6,7 +6,7 @@ export default function Home() {
   return (
     <>
       <Head>
-        <title>Masushi | Estamos realizando mejoras</title>
+        <title>Masushi | Sitio en mantenimiento</title>
         <meta
           name="description"
           content="Estamos realizando mejoras en nuestro sitio. Mientras tanto, seguimos recibiendo pedidos por WhatsApp."
@@ -37,11 +37,8 @@ export default function Home() {
             <FaTools className="text-xl" aria-hidden="true" />
           </div>
 
-          <p className="mb-3 text-xs font-semibold uppercase tracking-[0.3em] text-[#D1933E]">
-            Estamos mejorando
-          </p>
           <h1 className="text-3xl font-bold leading-tight sm:text-4xl">
-            Estamos realizando mejoras
+            Sitio en mantenimiento
           </h1>
           <p className="mx-auto mt-5 max-w-md text-base leading-7 text-white/70 sm:text-lg">
             Estamos trabajando para ofrecerte una mejor experiencia. Mientras

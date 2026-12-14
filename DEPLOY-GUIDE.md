@@ -10,6 +10,9 @@
 > para que el local reciba una única notificación de WhatsApp por pedido nuevo.
 > Las rutas de prueba de WhatsApp en `/api/test/` están deshabilitadas fuera de
 > desarrollo. Incluso en desarrollo, usarlas puede generar cobros reales.
+> Antes de publicar, verifica que las políticas y los permisos de `profiles` impidan
+> que los clientes modifiquen `role` o `is_admin`: esos campos controlan el acceso
+> a administración.
 > Aplica también la migración `20261206_prevent_duplicate_order_whatsapp.sql` antes de
 > desplegar la protección contra pedidos duplicados.
 

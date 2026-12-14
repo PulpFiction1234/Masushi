@@ -4,17 +4,34 @@ import { NextRequest, NextResponse } from "next/server";
 export async function middleware(req: NextRequest) {
   const res = NextResponse.next();
   const supabase = createMiddlewareClient({ req, res });
-  const { data: { session } } = await supabase.auth.getSession();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
 
-  if (session) return res;
-  if (req.nextUrl.pathname.startsWith("/api/")) {
-    return new NextResponse("Auth required", { status: 401 });
+  if (authError || !user) {
+    if (req.nextUrl.pathname.startsWith("/api/")) {
+      return new NextResponse("Auth required", { status: 401 });
+    }
+
+    const redirectUrl = req.nextUrl.clone();
+    redirectUrl.pathname = "/login";
+    redirectUrl.search = "";
+    return NextResponse.redirect(redirectUrl);
   }
 
-  const redirectUrl = req.nextUrl.clone();
-  redirectUrl.pathname = "/login";
-  redirectUrl.search = "";
-  return NextResponse.redirect(redirectUrl);
+  const { data: profile, error: profileError } = await supabase
+    .from("profiles")
+    .select("role, is_admin")
+    .eq("id", user.id)
+    .maybeSingle();
+
+  if (profileError) {
+    console.error("[admin middleware] Failed to verify administrator profile", profileError.code);
+    return new NextResponse("Unable to verify access", { status: 503 });
+  }
+  if (!profile || (profile.role !== "admin" && profile.is_admin !== true)) {
+    return new NextResponse("Forbidden", { status: 403 });
+  }
+
+  return res;
 }
 
 export const config = {

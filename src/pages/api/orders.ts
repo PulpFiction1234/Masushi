@@ -327,6 +327,26 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
     }
 
+    let customerName = '';
+    let customerPhoneRaw = '';
+    try {
+      const { data: profileData, error: profileError } = await supabaseAdmin
+        .from('profiles')
+        .select('full_name, phone, apellido_paterno, apellido_materno')
+        .eq('id', userId)
+        .single();
+      if (profileError) {
+        console.error('[orders] Failed to load customer profile', profileError);
+      } else if (profileData) {
+        customerName = buildFullName(profileData.full_name, profileData.apellido_paterno, profileData.apellido_materno);
+        customerPhoneRaw = typeof profileData.phone === 'string' ? profileData.phone.trim() : '';
+      }
+    } catch (error) {
+      console.error('[orders] Failed to load customer profile', error);
+    }
+    if (!customerName && typeof customer?.name === 'string') customerName = customer.name.trim();
+    if (!customerPhoneRaw && typeof customer?.phone === 'string') customerPhoneRaw = customer.phone.trim();
+
     const { data, error } = await supabase
       .from('orders')
       .insert({
@@ -337,8 +357,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         delivery_type: deliveryTypeValue,
         address: address || null,
         ...(process.env.ADMIN_ORDER_ALERTS_ENABLED === 'true' ? { admin_order_details: {
-          customer_name: typeof customer?.name === 'string' ? customer.name.trim() : '',
-          customer_phone: typeof customer?.phone === 'string' ? customer.phone.trim() : '',
+          customer_name: customerName,
+          customer_phone: customerPhoneRaw,
           payment_method: typeof payment_method === 'string' ? payment_method : null,
           pagar_con: payment_method === 'efectivo' && pagar_con ? pagar_con : null,
           extras: typeof req.body.extras === 'string' ? req.body.extras : '',
@@ -389,33 +409,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     // Build template variables and send notifications to the local.
     const whatsappResults: Array<{ target: string; type: 'template-local'; result: unknown } | { warning: string }> = [];
-    let customerName = '';
     try {
-      // Prefer server-side profile values when available (safer than trusting client payload)
-      let customerPhoneRaw = '';
-      try {
-        const { data: profileData, error: profileErr } = await supabaseAdmin
-          .from('profiles')
-          .select('full_name, phone, apellido_paterno, apellido_materno')
-          .eq('id', userId)
-          .single();
-
-        if (!profileErr && profileData) {
-          const fullName = (profileData as any).full_name || '';
-          const apellidoPaterno = (profileData as any).apellido_paterno || '';
-          const apellidoMaterno = (profileData as any).apellido_materno || '';
-
-          customerName = buildFullName(fullName, apellidoPaterno, apellidoMaterno);
-          
-          customerPhoneRaw = (profileData as any).phone || '';
-        }
-      } catch (e) {
-        console.warn('Could not fetch profile for user', userId, e);
-      }
-
-      // Allow client to override if profile lacks phone/name (but prefer DB values)
-      if (!customerName && customer?.name) customerName = customer.name;
-      if (!customerPhoneRaw && customer?.phone) customerPhoneRaw = customer.phone;
       const phoneNormalized = normalizePhone(customerPhoneRaw);
 
       const pickFirstString = (...values: unknown[]) => {

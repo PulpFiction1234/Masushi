@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 
-function setup({ user = { id: 'admin' }, profile = { role: 'admin', is_admin: false }, queryError = null, updated = { id: 577 }, alertsEnabled = true } = {}) {
+function setup({
+  user = { id: 'admin' }, profile = { role: 'admin', is_admin: false }, queryError = null,
+  updated = { id: 577 }, alertsEnabled = true,
+  pendingRows = [{ id: 577, admin_order_details: { customer_name: 'Ana', customer_phone: '123' } }],
+  recentRows = [{ id: 576, admin_order_details: { customer_name: 'Luis', customer_phone: '456' } }],
+  customerProfiles = [], customerError = null,
+} = {}) {
   const calls = [];
   const admin = {
     from(table) {
@@ -11,6 +17,7 @@ function setup({ user = { id: 'admin' }, profile = { role: 'admin', is_admin: fa
         select() { return this; },
         eq() { return this; },
         async maybeSingle() { return { data: profile, error: null }; },
+        async in(column, ids) { calls.push({ operation: 'profiles', column, ids }); return { data: customerProfiles, error: customerError }; },
       };
       assert.equal(table, 'orders');
       const state = { operation: 'select', filters: [] };
@@ -24,7 +31,7 @@ function setup({ user = { id: 'admin' }, profile = { role: 'admin', is_admin: fa
         order(column, options) { state.order = { column, ...options }; return this; },
         async limit(limit) {
           state.limit = limit;
-          return { data: state.filters.some(([op]) => op === 'is') ? [{ id: 577 }] : [{ id: 576 }], error: queryError };
+          return { data: state.filters.some(([op]) => op === 'is') ? pendingRows : recentRows, error: queryError };
         },
         async maybeSingle() { return { data: updated, error: queryError }; },
       };
@@ -36,6 +43,7 @@ function setup({ user = { id: 'admin' }, profile = { role: 'admin', is_admin: fa
   const stubs = {
     '@supabase/auth-helpers-nextjs': { createPagesServerClient: () => ({ auth: { getUser: async () => ({ data: { user }, error: null }) } }) },
     '@/server/supabase': admin,
+    '@/utils/name': { buildFullName: (...parts) => parts.filter(Boolean).join(' ') },
   };
   new Function('require', 'exports', 'process', code)((name) => {
     if (!(name in stubs)) throw new Error(`Unexpected dependency: ${name}`);
@@ -75,11 +83,51 @@ test('lists pending and recently acknowledged orders without caching', async () 
   await state.handler({ method: 'GET' }, state.res);
   assert.equal(state.res.statusCode, 200);
   assert.equal(state.res.headers['Cache-Control'], 'no-store');
-  assert.deepEqual(state.res.body, { pending: [{ id: 577 }], recent: [{ id: 576 }] });
+  assert.deepEqual(state.res.body, {
+    pending: [{ id: 577, admin_order_details: { customer_name: 'Ana', customer_phone: '123' } }],
+    recent: [{ id: 576, admin_order_details: { customer_name: 'Luis', customer_phone: '456' } }],
+    profileWarning: '',
+  });
   assert.deepEqual(state.calls[0].filters, [
     ['not', 'admin_order_details', 'is', null], ['is', 'admin_seen_at', null],
   ]);
   assert.equal(state.calls[0].limit, 100);
+});
+
+test('fills missing customer details from the matching current profile without replacing snapshots', async () => {
+  const pendingRows = [
+    { id: 578, user_id: 'customer-1', admin_order_details: { customer_name: '', customer_phone: '' } },
+    { id: 579, user_id: 'customer-1', admin_order_details: { customer_name: 'Nombre del pedido', customer_phone: '' } },
+  ];
+  const state = setup({
+    pendingRows,
+    recentRows: [],
+    customerProfiles: [{ id: 'customer-1', full_name: 'Ana', apellido_paterno: 'Pérez', apellido_materno: null, phone: '12345678' }],
+  });
+  await state.handler({ method: 'GET' }, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.deepEqual(state.res.body.pending[0].admin_order_details, {
+    customer_name: 'Ana Pérez', customer_phone: '12345678',
+    customer_name_from_profile: true, customer_phone_from_profile: true,
+  });
+  assert.deepEqual(state.res.body.pending[1].admin_order_details, {
+    customer_name: 'Nombre del pedido', customer_phone: '12345678', customer_phone_from_profile: true,
+  });
+  assert.equal('user_id' in state.res.body.pending[0], false);
+  assert.equal(pendingRows[0].admin_order_details.customer_name, '');
+  assert.deepEqual(state.calls[2], { operation: 'profiles', column: 'id', ids: ['customer-1'] });
+});
+
+test('keeps orders visible and reports profile lookup failures', async () => {
+  const state = setup({
+    pendingRows: [{ id: 578, user_id: 'customer-1', admin_order_details: { customer_name: '', customer_phone: '' } }],
+    recentRows: [],
+    customerError: new Error('Profile unavailable'),
+  });
+  await state.handler({ method: 'GET' }, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal(state.res.body.pending[0].id, 578);
+  assert.match(state.res.body.profileWarning, /No se pudieron consultar/);
 });
 
 test('acknowledges only an unseen order with alert details', async () => {

@@ -23,6 +23,8 @@ type Order = {
   admin_order_details: {
     customer_name?: string;
     customer_phone?: string;
+    customer_name_from_profile?: boolean;
+    customer_phone_from_profile?: boolean;
     payment_method?: PaymentMethod | null;
     pagar_con?: number | string | null;
     extras?: string;
@@ -63,8 +65,8 @@ function OrderCard({ order, onAcknowledge, busy }: {
         <span className="text-gray-400">{new Date(order.created_at).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}</span>
       </div>
       <div className="mt-3 grid gap-2 text-gray-200 sm:grid-cols-2">
-        <p><strong>Cliente:</strong> {details.customer_name || 'No registrado'}</p>
-        <p><strong>Teléfono:</strong> {details.customer_phone || 'Sin teléfono'}</p>
+        <p><strong>Cliente:</strong> {details.customer_name || 'No registrado'}{details.customer_name_from_profile ? ' (perfil actual)' : ''}</p>
+        <p><strong>Teléfono:</strong> {details.customer_phone || 'Sin teléfono'}{details.customer_phone_from_profile ? ' (perfil actual)' : ''}</p>
         <p><strong>Entrega:</strong> {Number(order.delivery_type) === 1 ? 'Delivery' : 'Retiro en local'}{order.address ? ` — ${order.address}` : ''}</p>
         <p><strong>Pago:</strong> {payment || 'No indicado'}{details.pagar_con ? ` · Paga con ${fmt(Number(details.pagar_con))}` : ''}</p>
       </div>
@@ -196,7 +198,7 @@ export default function AdminOrderAlerts() {
           }
           throw new Error(`HTTP ${response.status}`);
         }
-        const data: { pending: Order[]; recent: Order[] } = await response.json();
+        const data: { pending: Order[]; recent: Order[]; profileWarning?: string } = await response.json();
         if (!Array.isArray(data.pending) || !Array.isArray(data.recent)) throw new Error('Invalid response');
         if (!active) return;
         const fresh = data.pending.filter(order => !acknowledgedIds.current.has(String(order.id)));
@@ -204,7 +206,7 @@ export default function AdminOrderAlerts() {
         knownIds.current = new Set(fresh.map(order => String(order.id)));
         setPending(fresh);
         setRecent(data.recent);
-        setConnectionError('');
+        setConnectionError(data.profileWarning || '');
       } catch (error) {
         if (!active) return;
         console.error('[admin:order-alerts] Poll failed', error);

@@ -39,6 +39,10 @@ Esta guía te ayudará a subir los cambios al repositorio y configurar las varia
    y no aparecerán en este aviso. Si hay un error de conexión, revisa los pedidos
    por otro medio hasta recuperarla.
 
+Los pedidos nuevos guardan el nombre y teléfono del perfil al crearse. Si un
+aviso anterior no los guardó, el panel consulta el perfil actual y lo identifica
+como tal, sin modificar el pedido; esos datos podrían haber cambiado.
+
 El aviso no envía WhatsApp. Cada panel abierto hace consultas periódicas a Vercel
 y Supabase, que cuentan para los límites y posibles cargos de esos servicios.
 

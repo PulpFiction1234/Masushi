@@ -3,7 +3,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 
-function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false, diagnosticsFail = false, alertsEnabled = true } = {}) {
+const nameHelpers = {};
+const nameCode = ts.transpileModule(fs.readFileSync(new URL('../../utils/name.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2019 },
+}).outputText;
+new Function('exports', nameCode)(nameHelpers);
+
+function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false, diagnosticsFail = false, alertsEnabled = true, customerProfile = { full_name: 'Ana', phone: '56912345678' }, customerProfileError = null } = {}) {
   const calls = { email: [], whatsapp: [], local: [], errors: [], count: [], diagnostics: [], inserts: [] };
   const order = { id: 123, user_id: 'user-id', total: 12000 };
   const query = {
@@ -26,7 +32,7 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
     from: () => ({
       select() { return this; },
       eq() { return this; },
-      single: async () => ({ data: { full_name: 'Ana', phone: '56912345678' }, error: null }),
+      single: async () => ({ data: customerProfile, error: customerProfileError }),
       maybeSingle: async () => profileCountFails
         ? { data: null, error: new Error('Profile lookup failed') }
         : { data: { legacy_order_count: 2 }, error: null },
@@ -67,7 +73,7 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
         if (emailFails) throw new Error('SMTP failed');
       },
     },
-    '@/utils/name': { buildFullName: (name) => name },
+    '@/utils/name': nameHelpers,
     '@/utils/phone': { normalizePhone: (phone) => phone },
     '@/utils/estimateTimes': {
       getEstimateRange: () => null,
@@ -221,7 +227,7 @@ test('new order stores its admin alert details in the same insert', async () => 
   await state.handler(state.req, state.res);
   assert.equal(state.res.statusCode, 200);
   assert.deepEqual(state.calls.inserts[0].admin_order_details, {
-    customer_name: 'Ana Pérez',
+    customer_name: 'Ana',
     customer_phone: '56912345678',
     payment_method: 'efectivo',
     pagar_con: 20000,
@@ -239,6 +245,25 @@ test('orders remain compatible with the old schema when alerts are disabled', as
   await state.handler(state.req, state.res);
   assert.equal(state.res.statusCode, 200);
   assert.equal('admin_order_details' in state.calls.inserts[0], false);
+});
+
+test('stores the profile when checkout sends empty customer fields', async () => {
+  const state = setup({ customerProfile: { full_name: 'Ana', apellido_paterno: 'Pérez', phone: '56912345678' } });
+  state.req.body.customer = { name: ' ', phone: '' };
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal(state.calls.inserts[0].admin_order_details.customer_name, 'Ana Pérez');
+  assert.equal(state.calls.inserts[0].admin_order_details.customer_phone, '56912345678');
+});
+
+test('uses supplied customer details when the profile cannot be loaded', async () => {
+  const state = setup({ customerProfile: null, customerProfileError: new Error('Profile unavailable') });
+  state.req.body.customer = { name: ' Cliente ', phone: ' 12345678 ' };
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal(state.calls.inserts[0].admin_order_details.customer_name, 'Cliente');
+  assert.equal(state.calls.inserts[0].admin_order_details.customer_phone, '12345678');
+  assert.ok(state.calls.errors.some(([message]) => message.includes('Failed to load customer profile')));
 });
 
 test('customer order count includes only that user and their preserved history', async () => {

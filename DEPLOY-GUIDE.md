@@ -12,7 +12,9 @@
 > desarrollo. Incluso en desarrollo, usarlas puede generar cobros reales.
 > Antes de publicar, verifica que las políticas y los permisos de `profiles` impidan
 > que los clientes modifiquen `role` o `is_admin`: esos campos controlan el acceso
-> a administración.
+> a administración. La migración `migrations/20261214_protect_profile_admin_fields.sql`
+> protege esos campos sin modificar perfiles existentes; revisa también que las cuentas
+> que ya tienen acceso de administrador sean legítimas antes de aplicarla y publicar.
 > Aplica también la migración `20261206_prevent_duplicate_order_whatsapp.sql` antes de
 > desplegar la protección contra pedidos duplicados.
 

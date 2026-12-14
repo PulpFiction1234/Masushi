@@ -14,7 +14,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     let query = supabaseAdmin
       .from('whatsapp_messages')
       .select('*')
-      .order('timestamp_ms', { ascending: false, nullsLast: false })
+      .order('timestamp_ms', { ascending: false })
       .order('created_at', { ascending: false });
 
     if (phone) {

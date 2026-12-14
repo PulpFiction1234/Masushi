@@ -42,9 +42,13 @@ CREATE TABLE IF NOT EXISTS orders (
   total NUMERIC(10,2) NOT NULL,
   delivery_type SMALLINT NOT NULL, -- 0 = retiro, 1 = delivery
   address TEXT,
+  idempotency_key UUID,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_orders_user_id_created_at ON orders(user_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_user_idempotency_key
+  ON orders(user_id, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
 
 -- 5) admin_state
 CREATE TABLE IF NOT EXISTS admin_state (

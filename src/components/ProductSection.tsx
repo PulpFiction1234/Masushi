@@ -51,7 +51,12 @@ export default function ProductSection({ title, productIds, linkBase }: ProductS
   }, []);
 
   const merged = mergedState;
-  const source = merged && merged.length ? merged : productos;
+  const source = merged && merged.length
+    ? merged.map((product) => ({
+        ...product,
+        imagen: productos.find((localProduct) => localProduct.id === product.id)?.imagen ?? product.imagen,
+      }))
+    : productos;
   const products: Producto[] = productIds
     .map((id) => source.find((p) => p.id === id))
     .filter((p): p is Producto => Boolean(p));
@@ -233,7 +238,7 @@ export default function ProductSection({ title, productIds, linkBase }: ProductS
                 className="bg-[#1a1a1a] rounded-lg overflow-hidden shadow flex flex-col h-full min-h-[480px]"
               >
                 <div className="overflow-hidden bg-black h-72 sm:h-80">
-                  <Image
+                  {p.imagen && <Image
                     src={p.imagen}
                     alt={p.nombre}
                     width={500}
@@ -252,7 +257,7 @@ export default function ProductSection({ title, productIds, linkBase }: ProductS
                         : "blur"
                     }
                     blurDataURL={typeof p.imagen === "string" ? p.blurDataUrl : undefined}
-                  />
+                  />}
                 </div>
                 <div className="p-3 flex flex-col flex-1">
                   <h3 className="font-semibold text-sm">{p.nombre}</h3>

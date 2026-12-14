@@ -1,5 +1,18 @@
 # 🚀 Guía de Deployment - Masushi App
 
+> **Actualización:** La confirmación del cliente se envía al correo de su cuenta mediante
+> `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS` y `FROM_EMAIL`. El local sigue
+> recibiendo su aviso por WhatsApp mediante `LOCAL_WHATSAPP_NUMBER` y
+> `LOCAL_WHATSAPP_TEMPLATE`. Las instrucciones de esta guía sobre enviar la plantilla
+> `confirmacion_cliente` al cliente son históricas y ya no aplican. El envío del correo
+> puede fallar sin cancelar el pedido; el cliente verá una advertencia en ese caso.
+> Los pedidos ya no usan `INTERNAL_WHATSAPP_NUMBER`: configura `LOCAL_WHATSAPP_NUMBER`
+> para que el local reciba una única notificación de WhatsApp por pedido nuevo.
+> Las rutas de prueba de WhatsApp en `/api/test/` están deshabilitadas fuera de
+> desarrollo. Incluso en desarrollo, usarlas puede generar cobros reales.
+> Aplica también la migración `20261206_prevent_duplicate_order_whatsapp.sql` antes de
+> desplegar la protección contra pedidos duplicados.
+
 Esta guía te ayudará a subir los cambios al repositorio y configurar las variables de entorno en Vercel.
 
 ## 📋 Checklist Pre-Deployment
@@ -33,7 +46,7 @@ NEXT_PUBLIC_MAPBOX_TOKEN=YOUR_MAPBOX_TOKEN
 
 #### **JWT Secret (Privada)**
 ```
-JWT_SECRET=KOToEkXppt3oquPxDE9yU4+UOk83AhuE6Rscq6bovciwEzkZu16vmSomfdNgqOyBQTa4w2YmPwLAS7YfgVwPhQ==
+JWT_SECRET=<JWT_SECRET>
 ```
 
 #### **Supabase (Públicas)**
@@ -51,11 +64,11 @@ SUPABASE_SERVICE_ROLE_KEY=YOUR_SUPABASE_SERVICE_ROLE_KEY
 #### **WhatsApp (Privadas)**
 ```
 WHATSAPP_API_URL=https://graph.facebook.com/v16.0/860006433861553/messages
-WHATSAPP_TOKEN=EAAZApZAYHKmFIBPZCDu9KIlxQu5n9eZCtYz6mnyJXAX10o50mElIuTa4kUlNtgnyMPd4x5uFq0fIZB8ks3Mgl5UFibYhFbAzw3ZCOf4WWwXzaWTdX7a4yvF8u7E21ETloK50ZBOMTb6DaqoBOegOOshQOPovKuaz9kgaiVZAKzpFFjyPbLLxB2ZBMivflD2oWcQZDZD
+WHATSAPP_TOKEN=<WHATSAPP_TOKEN>
 WHATSAPP_TEMPLATE_NAME=confirmacion_cliente
 WHATSAPP_TEMPLATE_LANG=es_CL
 WHATSAPP_TEMPLATE_HEADER_LINK=https://www.masushi.cl/images/FotoMensajeWsp.png
-WHATSAPP_WEBHOOK_VERIFY_TOKEN=masushi-verify-2025
+WHATSAPP_WEBHOOK_VERIFY_TOKEN=<WHATSAPP_WEBHOOK_VERIFY_TOKEN>
 LOCAL_WHATSAPP_TEMPLATE=nuevo_pedido_local
 LOCAL_WHATSAPP_NUMBER=56951869402
 ```
@@ -178,7 +191,7 @@ El webhook permite que tu aplicación reciba notificaciones en tiempo real cuand
 
    **Verify Token:**
    ```
-   masushi-verify-2025
+   <WHATSAPP_WEBHOOK_VERIFY_TOKEN>
    ```
    ⚠️ Este token debe coincidir exactamente con `WHATSAPP_WEBHOOK_VERIFY_TOKEN` en Vercel
 
@@ -200,7 +213,7 @@ Puedes probar el webhook manualmente:
 
 ```powershell
 # Test desde PowerShell (reemplaza TU_VERIFY_TOKEN)
-Invoke-WebRequest -Uri "https://www.masushi.cl/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=masushi-verify-2025&hub.challenge=TEST123"
+Invoke-WebRequest -Uri "https://www.masushi.cl/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=<WHATSAPP_WEBHOOK_VERIFY_TOKEN>&hub.challenge=TEST123"
 ```
 
 Debería devolver: `TEST123`
@@ -232,19 +245,21 @@ Debería devolver: `TEST123`
 curl https://tu-app.vercel.app/api/status
 ```
 
-### **3. Hacer un Pedido de Prueba**
+### **3. Hacer un Pedido de Prueba (opcional)**
+Un pedido real puede generar cobros por WhatsApp y correo. Hazlo solo con autorización.
 1. Abre tu app en el navegador
 2. Agrega productos al carrito
 3. Ve a checkout
 4. Completa la información
 5. Haz un pedido de prueba
-6. Verifica que llegue el mensaje de WhatsApp con el nuevo formato
+6. Verifica que llegue un WhatsApp al local y un correo a la cuenta del cliente, sin WhatsApp al cliente
 
 ### **4. Verificar el Modal de Confirmación**
 - Debe aparecer en fondo oscuro
 - Círculo verde con check
-- Texto: "Te llegará un mensaje automático de WhatsApp con el tiempo estimado de entrega"
-- Botón rojo "Entendido"
+- Si el correo fue aceptado para envío, indica que se envió la confirmación al correo
+- Si falló o no se conoce su estado, avisa que no se pudo confirmar su envío
+- Incluye un botón de contacto por WhatsApp y un botón "Entendido"
 
 ---
 
@@ -260,8 +275,8 @@ curl https://tu-app.vercel.app/api/status
 ```
 
 **Solución:**
-1. Verifica que el template `confirmacion_cliente` esté **aprobado** en WhatsApp Business
-2. Verifica que `WHATSAPP_TEMPLATE_NAME=confirmacion_cliente` en Vercel
+1. Verifica que el template configurado en `LOCAL_WHATSAPP_TEMPLATE` esté **aprobado** en WhatsApp Business
+2. Verifica `LOCAL_WHATSAPP_TEMPLATE` y `LOCAL_WHATSAPP_NUMBER` en Vercel
 3. Re-deploy después de actualizar variables
 
 ### **Error: Variables de entorno no funcionan**

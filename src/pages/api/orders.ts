@@ -1,12 +1,11 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { createPagesServerClient } from '@supabase/auth-helpers-nextjs';
-import { sendWhatsAppMessage, sendWhatsAppTemplate } from '@/utils/sendWhatsapp';
 import { notifyLocalNewOrder } from '@/utils/notifyLocalNewOrder';
 import sendEmail from '@/utils/sendEmail';
+import { sendOrderConfirmation } from '@/server/emails/orderConfirmation';
 import supabaseAdmin from '@/server/supabase';
 import { buildFullName } from '@/utils/name';
 import { normalizePhone } from '@/utils/phone';
-import { getEstimateRange, formatEstimate, getEstimateWindow, formatWindow } from '@/utils/estimateTimes';
 import { COSTO_DELIVERY, fmt, paymentLabel } from '@/utils/checkout';
 import { computeBirthdayEligibility, BIRTHDAY_COUPON_CODE } from '@/server/birthdayEligibility';
 import { MASUSHI_DAY_CODE, MASUSHI_DAY_PERCENT, isMasushiDayActive } from '@/utils/promos';
@@ -19,13 +18,13 @@ const WEEKDAY_DELIVERY_MESSAGE = 'Delivery lun-vie desde las 18:00 hrs (sábado 
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   const supabase = createPagesServerClient({ req, res });
-  const { data: { session } } = await supabase.auth.getSession();
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
 
-  if (!session) {
+  if (authError || !user) {
     return res.status(401).json({ error: 'Unauthorized' });
   }
 
-  const userId = session.user.id;
+  const userId = user.id;
 
   if (req.method === 'GET') {
     // Obtener últimos 5 pedidos del usuario
@@ -53,7 +52,47 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   if (req.method === 'POST') {
     // Crear nuevo pedido
-    const { items, total, delivery_type, address, customer, coupon_code, gift_card_code, payment_method, pagar_con } = req.body;
+    const {
+      items,
+      total,
+      delivery_type,
+      address,
+      customer,
+      coupon_code,
+      gift_card_code,
+      payment_method,
+      pagar_con,
+      idempotency_key,
+    } = req.body;
+
+    const idempotencyKey = typeof idempotency_key === 'string' ? idempotency_key.trim().toLowerCase() : '';
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(idempotencyKey)) {
+      return res.status(400).json({ error: 'A valid order idempotency key is required' });
+    }
+
+    const findExistingOrder = async () => {
+      const { data: existingOrder, error: lookupError } = await supabase
+        .from('orders')
+        .select('*')
+        .eq('user_id', userId)
+        .eq('idempotency_key', idempotencyKey)
+        .maybeSingle();
+
+      if (lookupError) {
+        console.error('[orders] Failed to look up idempotent order:', lookupError);
+        return { order: null, error: lookupError };
+      }
+
+      return { order: existingOrder, error: null };
+    };
+
+    const existingOrderResult = await findExistingOrder();
+    if (existingOrderResult.error) {
+      return res.status(500).json({ error: 'Could not verify whether this order was already submitted' });
+    }
+    if (existingOrderResult.order) {
+      return res.status(200).json({ order: existingOrderResult.order, whatsapp: [], duplicate: true });
+    }
 
     if (!items || !total || !delivery_type) {
       return res.status(400).json({ error: 'Missing required fields' });
@@ -290,6 +329,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       .from('orders')
       .insert({
         user_id: userId,
+        idempotency_key: idempotencyKey,
         items,
         total: finalTotal,
         delivery_type: deliveryTypeValue,
@@ -299,21 +339,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       .single();
 
     if (error) {
+      if (error.code === '23505') {
+        const duplicateOrderResult = await findExistingOrder();
+        if (duplicateOrderResult.error) {
+          return res.status(500).json({ error: 'Could not verify whether this order was already submitted' });
+        }
+        if (duplicateOrderResult.order) {
+          return res.status(200).json({ order: duplicateOrderResult.order, whatsapp: [], duplicate: true });
+        }
+      }
       return res.status(500).json({ error: error.message });
     }
 
     const mode: 'delivery' | 'retiro' = delivery_type === 'delivery' ? 'delivery' : 'retiro';
-    const nowEstimate = new Date();
-    const rangeForEta = getEstimateRange(mode, nowEstimate);
-    const windowForEta = getEstimateWindow(mode, nowEstimate);
-    const formattedWindow = formatWindow(windowForEta);
-    const estimatedText = formattedWindow
-      || (rangeForEta ? formatEstimate(rangeForEta) : (mode === 'delivery' ? 'Tiempo estimado de entrega' : 'Tiempo estimado de retiro'));
     const pickupLabel = process.env.STORE_PICKUP_LABEL || 'Retiro en local Masushi';
     const deliveryFallback = process.env.STORE_DELIVERY_FALLBACK || 'Dirección de entrega';
     
     // Construir dirección con método de pago en negrita y entre paréntesis si es delivery
-    let direccionResolved = (address && String(address).trim()) || (mode === 'delivery' ? deliveryFallback : pickupLabel);
+    const customerAddress = (address && String(address).trim()) || (mode === 'delivery' ? deliveryFallback : pickupLabel);
+    let direccionResolved = customerAddress;
     if (mode === 'delivery' && payment_method) {
       const metodoPagoLabel = paymentLabel(payment_method);
       let pagoInfo = metodoPagoLabel;
@@ -329,11 +373,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       direccionResolved = `${direccionResolved} *(_${pagoInfo}_)*`;
     }
 
-    // Build template variables and send WhatsApp notifications (awaited, return results)
-  const whatsappResults: Array<{ target?: string; type?: 'template' | 'text' | 'template-local'; result?: unknown } | { warning: string }> = [];
+    // Build template variables and send notifications to the local.
+    const whatsappResults: Array<{ target: string; type: 'template-local'; result: unknown } | { warning: string }> = [];
+    let customerName = '';
     try {
       // Prefer server-side profile values when available (safer than trusting client payload)
-      let customerName = '';
       let customerPhoneRaw = '';
       try {
         const { data: profileData, error: profileErr } = await supabaseAdmin
@@ -359,12 +403,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       if (!customerName && customer?.name) customerName = customer.name;
       if (!customerPhoneRaw && customer?.phone) customerPhoneRaw = customer.phone;
       const phoneNormalized = normalizePhone(customerPhoneRaw);
-
-      // Helper to sanitize template parameters: remove newlines/tabs and collapse multiple spaces
-      const sanitizeParam = (v: unknown) => {
-        const s = v == null ? '' : String(v);
-        return s.replace(/[\r\n\t]+/g, ' ').replace(/ {2,}/g, ' ').trim();
-      };
 
       const pickFirstString = (...values: unknown[]) => {
         for (const value of values) {
@@ -393,73 +431,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (appliedGiftCard?.amountUsed) pieces.push(`Gift card ${appliedGiftCard.code}: -${fmt(appliedGiftCard.amountUsed)}`);
     return pieces.length ? `${base} (${pieces.join(' · ')})` : base;
   })();
-
-      // Use provided template name or fallback to approved `confirmacion_cliente`
-      const templateName = process.env.WHATSAPP_TEMPLATE_NAME || 'confirmacion_cliente';
-      if (templateName && (!process.env.WHATSAPP_API_URL || !process.env.WHATSAPP_TOKEN)) {
-        const warning = 'WHATSAPP_TEMPLATE_NAME is set but WHATSAPP_API_URL or WHATSAPP_TOKEN is missing. Templates will not be sent.';
-        console.warn(warning);
-        whatsappResults.push({ warning });
-      }
-
-      // Envío de WhatsApp al cliente
-      // Template: ¡Hola {{1}}! Tu pedido #{{2}} ha sido recibido exitosamente y ya está en preparación. 🍣
-      // Hora estimada de entrega: {{3}} (el tiempo de espera puede variar según la demanda)
-      // Dirección: {{4}}
-      if (phoneNormalized) {
-        if (templateName) {
-          const components: any[] = [];
-          const headerImageLink = process.env.WHATSAPP_TEMPLATE_HEADER_LINK; // optional env var with public image URL
-          if (headerImageLink) {
-            components.push({ type: 'header', parameters: [ { type: 'image', image: { link: String(headerImageLink) } } ] });
-          }
-
-          components.push({
-            type: 'body',
-            parameters: [
-              { type: 'text', text: sanitizeParam(customerName) },           // {{1}} - nombre del cliente
-              { type: 'text', text: sanitizeParam(`${data.id}`) },           // {{2}} - número de pedido
-              { type: 'text', text: sanitizeParam(estimatedText) },          // {{3}} - rango de hora estimada (ej: "19:00 - 19:40")
-              { type: 'text', text: sanitizeParam(direccionResolved) },      // {{4}} - dirección
-            ],
-          });
-
-          const sent = await sendWhatsAppTemplate(phoneNormalized, templateName, process.env.WHATSAPP_TEMPLATE_LANG || 'es_CL', components);
-          whatsappResults.push({ target: phoneNormalized, type: 'template', result: sent });
-        } else {
-          const etaText = estimatedText;
-          const templateUser = `¡Hola ${customerName}! Tu pedido #${data.id} ha sido recibido exitosamente y ya está en preparación. 🍣\n\nHora estimada de entrega: ${etaText} (el tiempo de espera puede variar según la demanda)\nDirección: ${direccionResolved}`;
-          const sent = await sendWhatsAppMessage(phoneNormalized, templateUser);
-          whatsappResults.push({ target: phoneNormalized, type: 'text', result: sent });
-        }
-      } else {
-        whatsappResults.push({ warning: 'No customer phone provided or could not be normalized' });
-      }
-
-      const internalNumber = process.env.INTERNAL_WHATSAPP_NUMBER;
-      if (internalNumber) {
-        if (templateName) {
-          const internalComponents = [
-            {
-              type: 'body',
-              parameters: [
-                { type: 'text', text: sanitizeParam(`${data.id}`) },
-                { type: 'text', text: sanitizeParam(customerName) },
-                { type: 'text', text: sanitizeParam(phoneNormalized) },
-                { type: 'text', text: sanitizeParam(estimatedText) },
-                { type: 'text', text: sanitizeParam(direccionResolved) },
-                { type: 'text', text: sanitizeParam(detalle) },
-              ],
-            },
-          ];
-          const sentInternal = await sendWhatsAppTemplate(internalNumber.replace(/\D/g, ''), templateName, process.env.WHATSAPP_TEMPLATE_LANG || 'es_CL', internalComponents);
-          whatsappResults.push({ target: internalNumber.replace(/\D/g, ''), type: 'template', result: sentInternal });
-        } else {
-          const templateInternal = `Nuevo pedido #${data.id}\nCliente: ${customerName}\nTel: ${phoneNormalized}\nHora de entrega estimada: ${estimatedText}\nDireccion: ${direccionResolved}\nTotal: ${totalText}\n\nDetalle:\n${detalle}`;
-          const sentInternal = await sendWhatsAppMessage(internalNumber.replace(/\D/g, ''), templateInternal);
-          whatsappResults.push({ target: internalNumber.replace(/\D/g, ''), type: 'text', result: sentInternal });
-        }
-      }
 
       const cleanCode = (raw: unknown) => {
         if (typeof raw !== 'string') return '---';
@@ -807,13 +778,30 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       });
 
       if ('skipped' in localNotify) {
+        console.error('[orders] Local WhatsApp notification skipped:', localNotify.reason);
         whatsappResults.push({ warning: `Local WhatsApp skipped: ${localNotify.reason}` });
       } else {
+        if (!localNotify.result.ok) {
+          console.error('[orders] Local WhatsApp notification failed for order', data.id, localNotify.result.status);
+        }
         whatsappResults.push({ target: localNotify.target, type: 'template-local', result: localNotify.result });
       }
     } catch (e) {
       console.error('Error sending WhatsApp notifications', e);
       whatsappResults.push({ warning: `Error sending WhatsApp notifications: ${e instanceof Error ? e.message : String(e)}` });
+    }
+
+    let emailStatus: 'sent' | 'failed' = 'failed';
+    try {
+      await sendOrderConfirmation(user.email, {
+        orderId: data.id,
+        customerName,
+        address: customerAddress,
+        deliveryType: mode,
+      }, sendEmail);
+      emailStatus = 'sent';
+    } catch (error) {
+      console.error('[orders] Failed to send customer confirmation email for order', data.id, error);
     }
 
     // Si se aplicó gift card, descontar saldo y registrar uso
@@ -918,7 +906,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           if (insertErr) throw insertErr;
 
           // Enviar correo al usuario con el código
-          const userEmail = session.user.email;
+          const userEmail = user.email;
           if (userEmail) {
             const subject = '¡Gracias! Aquí está tu código de descuento';
             const html = `<p>¡Felicitaciones! Has completado 7 pedidos este mes. Aquí tienes un código de descuento del 10% para tu próxima compra:</p>
@@ -938,7 +926,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       console.error('Error checking monthly orders:', e);
     }
 
-    return res.status(200).json({ order: data, whatsapp: whatsappResults });
+    return res.status(200).json({ order: data, whatsapp: whatsappResults, email: { status: emailStatus } });
   }
 
   return res.status(405).json({ error: 'Method not allowed' });

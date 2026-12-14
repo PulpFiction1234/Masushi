@@ -2,31 +2,21 @@ import { createMiddlewareClient } from "@supabase/auth-helpers-nextjs";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function middleware(req: NextRequest) {
-  const { pathname } = req.nextUrl;
+  const res = NextResponse.next();
+  const supabase = createMiddlewareClient({ req, res });
+  const { data: { session } } = await supabase.auth.getSession();
 
-  if (pathname.startsWith("/api/")) {
-    if (pathname !== "/api/admin" && !pathname.startsWith("/api/admin/")) {
-      return NextResponse.next();
-    }
-
-    const res = NextResponse.next();
-    const supabase = createMiddlewareClient({ req, res });
-    const { data: { session } } = await supabase.auth.getSession();
-
-    if (session) return res;
+  if (session) return res;
+  if (req.nextUrl.pathname.startsWith("/api/")) {
     return new NextResponse("Auth required", { status: 401 });
   }
 
-  if (pathname === "/" || pathname.startsWith("/_next/") || /\.[^/]+$/.test(pathname)) {
-    return NextResponse.next();
-  }
-
   const redirectUrl = req.nextUrl.clone();
-  redirectUrl.pathname = "/";
+  redirectUrl.pathname = "/login";
   redirectUrl.search = "";
   return NextResponse.redirect(redirectUrl);
 }
 
 export const config = {
-  matcher: ["/:path*"],
+  matcher: ["/admin/:path*", "/api/admin/:path*"],
 };

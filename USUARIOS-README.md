@@ -108,9 +108,9 @@ SUPABASE_SERVICE_ROLE_KEY=tu-clave-service-role
 # Ejemplo para Meta WhatsApp Cloud API:
 # WHATSAPP_API_URL=https://graph.facebook.com/v16.0/<PHONE_NUMBER_ID>/messages
 # WHATSAPP_TOKEN=<ACCESS_TOKEN>
-# WHATSAPP_TEMPLATE_NAME=<NOMBRE_DE_PLANTILLA_APROBADA>
+# LOCAL_WHATSAPP_TEMPLATE=nuevo_pedido_local
+# LOCAL_WHATSAPP_NUMBER=<telefono_del_local>
 # WHATSAPP_TEMPLATE_LANG=es_CL
-# INTERNAL_WHATSAPP_NUMBER=<telefono_interno_para_notificaciones>
 
 # Nota: WHATSAPP_SENDER puede usarse para algunos proveedores que requieren un sender id.
 ```

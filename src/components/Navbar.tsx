@@ -8,6 +8,8 @@ import { useUserProfile } from "@/context/UserContext";
 import { FaShoppingBag, FaUserCircle, FaPhoneAlt, FaSignOutAlt } from "react-icons/fa";
 import { useRouter } from "next/router";
 import logoMasushi from "@/public/images/logo-masushi.webp";
+import christmasLogoMasushi from "@/public/images/LogoMasushiNavidad.png";
+import { useChristmasSeason } from "@/components/ChristmasDecorations";
 
 const Navbar: React.FC = () => {
   const { cart } = useCart();
@@ -15,6 +17,7 @@ const Navbar: React.FC = () => {
   const supabase = useSupabaseClient();
   const { profile } = useUserProfile();
   const router = useRouter();
+  const isChristmas = useChristmasSeason();
 
   // ← Flag de montaje: evita diferir del SSR en el primer render
   const [mounted, setMounted] = useState(false);
@@ -63,9 +66,9 @@ const Navbar: React.FC = () => {
   return (
     <nav className="bg-black shadow-md px-3 py-2 sm:px-4 sm:py-2.5 md:px-6 md:py-3 flex justify-between items-center sticky top-0 z-50 text-white border-b border-[#222]">
       {/* Logo */}
-      <Link href="/" aria-label="Ir al inicio" className="flex items-center gap-2">
-              <Image
-          src={logoMasushi}
+      <Link href="/" aria-label="Ir al inicio" className="relative flex items-center gap-2">
+        <Image
+          src={isChristmas ? christmasLogoMasushi : logoMasushi}
           alt="Masushi"
           width={240}
           height={30}

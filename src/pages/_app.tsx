@@ -1,4 +1,5 @@
 ﻿import "@/styles/globals.css";
+import "@/styles/christmas.css";
 import type { AppProps } from "next/app";
 
 import { useEffect, useState } from "react";
@@ -10,6 +11,7 @@ import { CartProvider, useCart } from "@/context/CartContext";
 import { UserProvider } from "@/context/UserContext";
 import CarritoPanel from "@/components/CarritoPanel";
 import { Analytics } from "@vercel/analytics/react";
+import { ChristmasSnow, ChristmasProvider } from "@/components/ChristmasDecorations";
 
 import { SessionContextProvider } from "@supabase/auth-helpers-react";
 import { createPagesBrowserClient } from "@supabase/auth-helpers-nextjs";
@@ -76,14 +78,17 @@ export default function App({ Component, pageProps }: AppProps) {
       <UserProvider>
         <CartProvider>
           <div className={`${inclusiveSans.className} ${inclusiveSans.variable}`}>
-            <Component {...pageProps} />
+            <ChristmasProvider>
+              <ChristmasSnow />
+              <Component {...pageProps} />
 
-            {router.pathname !== "/checkout" && router.pathname !== "/" && (
-              <FloatingCartButton onClick={() => setIsCartOpen(true)} />
-            )}
+              {router.pathname !== "/checkout" && (
+                <FloatingCartButton onClick={() => setIsCartOpen(true)} />
+              )}
 
-            <CarritoPanel open={isCartOpen} onClose={() => setIsCartOpen(false)} />
-            <Analytics />
+              <CarritoPanel open={isCartOpen} onClose={() => setIsCartOpen(false)} />
+              <Analytics />
+            </ChristmasProvider>
           </div>
         </CartProvider>
       </UserProvider>

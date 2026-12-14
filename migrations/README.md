@@ -1,18 +1,19 @@
 This folder contains database migrations and worker helper for message queue and product overrides.
 
 Quick start
-1. Run the migration in Supabase SQL Editor: open `20251014_create_product_overrides_and_outgoing_messages.sql` and execute.
-2. Set environment variables in your deployment (Vercel) or local env:
+1. Run `20261206_prevent_duplicate_order_whatsapp.sql` in the Supabase SQL Editor before deploying the order idempotency changes.
+2. Run the migration in Supabase SQL Editor: open `20251014_create_product_overrides_and_outgoing_messages.sql` and execute.
+3. Set environment variables in your deployment (Vercel) or local env:
 
    - SUPABASE_URL=https://your-project.supabase.co
    - SUPABASE_SERVICE_ROLE_KEY=<your-service-role-key>
 
-3. API endpoints (Next.js serverless):
+4. API endpoints (Next.js serverless):
    - POST `/api/enqueue-message` - body: { phone, payload, channel? }
      - Inserts into `outgoing_messages`. This route requires a logged-in session; server uses service role key to insert safely.
    - GET/POST `/api/admin/product-overrides` - get overrides or upsert one. Requires admin role in `profiles.role`.
 
-4. Worker (process queue):
+5. Worker (process queue):
    - Locally: from `migrations` folder run:
 
      ```powershell

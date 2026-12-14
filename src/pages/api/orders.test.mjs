@@ -1,0 +1,188 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import ts from 'typescript';
+
+function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false } = {}) {
+  const calls = { email: [], whatsapp: [], local: [], errors: [] };
+  const order = { id: 123, user_id: 'user-id', total: 12000 };
+  const query = {
+    select() { return this; },
+    eq() { return this; },
+    gte() { return this; },
+    lt() { return this; },
+    insert() { return this; },
+    maybeSingle: async () => ({ data: duplicate ? order : null, error: null }),
+    single: async () => ({ data: order, error: null }),
+    then(resolve, reject) { return Promise.resolve({ data: [], count: 1, error: null }).then(resolve, reject); },
+  };
+  const supabase = {
+    auth: { getUser: async () => authFails
+      ? { data: { user: null }, error: new Error('Invalid session') }
+      : { data: { user: { id: 'user-id', email: 'cliente@example.com' } }, error: null } },
+    from: () => query,
+  };
+  const admin = {
+    from: () => ({
+      select() { return this; },
+      eq() { return this; },
+      single: async () => ({ data: { full_name: 'Ana', phone: '56912345678' }, error: null }),
+    }),
+  };
+  const stubs = {
+    '@supabase/auth-helpers-nextjs': { createPagesServerClient: () => supabase },
+    '@supabase/supabase-js': { createClient: () => supabase },
+    '@/server/supabase': admin,
+    '@/utils/sendWhatsapp': {
+      sendWhatsAppMessage: async (...args) => { calls.whatsapp.push(args); return { ok: true }; },
+      sendWhatsAppTemplate: async (...args) => { calls.whatsapp.push(args); return { ok: true }; },
+    },
+    '@/utils/notifyLocalNewOrder': {
+      notifyLocalNewOrder: async (payload) => {
+        calls.local.push(payload);
+        if (localFails) throw new Error('WhatsApp failed');
+        return { target: 'local', result: { ok: !localRejected, status: localRejected ? 400 : 200 } };
+      },
+    },
+    '@/utils/sendEmail': async () => {},
+    '@/server/emails/orderConfirmation': {
+      sendOrderConfirmation: async (email, payload) => {
+        calls.email.push({ email, payload });
+        if (emailFails) throw new Error('SMTP failed');
+      },
+    },
+    '@/utils/name': { buildFullName: (name) => name },
+    '@/utils/phone': { normalizePhone: (phone) => phone },
+    '@/utils/estimateTimes': {
+      getEstimateRange: () => null,
+      getEstimateWindow: () => null,
+      formatEstimate: () => null,
+      formatWindow: () => '19:00 - 19:40',
+    },
+    '@/utils/checkout': { COSTO_DELIVERY: 0, fmt: (n) => `$${n}`, paymentLabel: (value) => value },
+    '@/server/birthdayEligibility': { BIRTHDAY_COUPON_CODE: 'BIRTHDAY' },
+    '@/utils/promos': { MASUSHI_DAY_CODE: 'MASUSHI', MASUSHI_DAY_PERCENT: 10, isMasushiDayActive: () => false },
+    '@/data/productos': { productos: [] },
+  };
+  const source = fs.readFileSync(new URL('./orders.ts', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText;
+  const exports = {};
+  const mockedRequire = (name) => {
+    if (!(name in stubs)) throw new Error(`Unexpected dependency: ${name}`);
+    return stubs[name];
+  };
+  const mockProcess = { env: { WHATSAPP_API_URL: 'mock', WHATSAPP_TOKEN: 'mock', INTERNAL_WHATSAPP_NUMBER: '56900000000' } };
+  new Function('require', 'exports', 'process', 'console', compiled)(mockedRequire, exports, mockProcess, {
+    ...console,
+    error: (...args) => { calls.errors.push(args); },
+    log: () => {},
+  });
+  const req = {
+    method: 'POST',
+    headers: {},
+    body: {
+      idempotency_key: '12345678-1234-1234-1234-123456789abc',
+      items: [],
+      total: 12000,
+      delivery_type: 'retiro',
+    },
+  };
+  const res = {
+    statusCode: 0,
+    body: null,
+    status(code) { this.statusCode = code; return this; },
+    json(body) { this.body = body; return this; },
+  };
+  return { calls, handler: exports.default, req, res };
+}
+
+test('new order sends customer email and local WhatsApp, not customer WhatsApp', async () => {
+  const state = setup();
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal(state.res.body.email.status, 'sent');
+  assert.equal(state.calls.email.length, 1);
+  assert.equal(state.calls.email[0].email, 'cliente@example.com');
+  assert.equal(state.calls.email[0].payload.orderId, 123);
+  assert.equal('estimatedTime' in state.calls.email[0].payload, false);
+  assert.equal(state.calls.local.length, 1);
+  assert.equal(state.calls.local[0].customerPhone, '56912345678');
+  assert.equal(state.calls.whatsapp.length, 0);
+});
+
+test('unverified sessions cannot create orders or send notifications', async () => {
+  const state = setup({ authFails: true });
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 401);
+  assert.equal(state.calls.local.length, 0);
+  assert.equal(state.calls.email.length, 0);
+  assert.equal(state.calls.whatsapp.length, 0);
+});
+
+test('email failure leaves the order and local notification intact', async () => {
+  const state = setup({ emailFails: true });
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal(state.res.body.email.status, 'failed');
+  assert.equal(state.calls.local.length, 1);
+  assert.equal(state.calls.email.length, 1);
+  assert.equal(state.calls.whatsapp.length, 0);
+  assert.ok(state.calls.errors.some(([message]) => message.includes('Failed to send customer confirmation')));
+});
+
+test('local WhatsApp failure does not prevent the customer email', async () => {
+  const state = setup({ localFails: true });
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal(state.res.body.email.status, 'sent');
+  assert.equal(state.calls.local.length, 1);
+  assert.equal(state.calls.email.length, 1);
+  assert.ok(state.calls.errors.some(([message]) => message.includes('Error sending WhatsApp')));
+});
+
+test('a provider rejection is logged and does not prevent the customer email', async () => {
+  const state = setup({ localRejected: true });
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal(state.res.body.email.status, 'sent');
+  assert.equal(state.calls.local.length, 1);
+  assert.equal(state.calls.email.length, 1);
+  assert.equal(state.calls.whatsapp.length, 0);
+  assert.ok(state.calls.errors.some(([message]) => message.includes('Local WhatsApp notification failed')));
+});
+
+test('duplicate order does not resend either notification', async () => {
+  const state = setup({ duplicate: true });
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal(state.res.body.duplicate, true);
+  assert.equal(state.calls.local.length, 0);
+  assert.equal(state.calls.email.length, 0);
+  assert.equal(state.calls.whatsapp.length, 0);
+});
+
+test('paid WhatsApp test endpoints are unavailable outside development', async () => {
+  for (const name of ['line-width', 'send-whatsapp', 'trigger-order-notification']) {
+    const source = fs.readFileSync(new URL(`./test/${name}.ts`, import.meta.url), 'utf8');
+    const compiled = ts.transpileModule(source, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+    }).outputText;
+    let sends = 0;
+    const mockedRequire = () => ({
+      sendWhatsAppMessage: async () => { sends++; },
+      sendWhatsAppTemplate: async () => { sends++; },
+    });
+    const exports = {};
+    new Function('require', 'exports', 'process', compiled)(mockedRequire, exports, { env: { NODE_ENV: 'production' } });
+    const res = {
+      statusCode: 0,
+      status(code) { this.statusCode = code; return this; },
+      json(body) { this.body = body; return this; },
+    };
+    await exports.default({ method: 'POST', body: { phone: '56900000000', text: 'test' } }, res);
+    assert.equal(res.statusCode, 404, name);
+    assert.equal(sends, 0, name);
+  }
+});

@@ -75,11 +75,15 @@ CREATE TABLE IF NOT EXISTS public.orders (
   total INTEGER NOT NULL, -- Total en pesos
   delivery_type TEXT NOT NULL CHECK (delivery_type IN ('retiro', 'delivery')),
   address TEXT, -- Solo si es delivery
+  idempotency_key UUID,
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- Índices para optimizar queries de últimos pedidos
 CREATE INDEX IF NOT EXISTS idx_orders_user_created ON public.orders(user_id, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_user_idempotency_key
+  ON public.orders(user_id, idempotency_key)
+  WHERE idempotency_key IS NOT NULL;
 
 -- RLS: Los usuarios solo pueden ver sus propios pedidos
 ALTER TABLE public.orders ENABLE ROW LEVEL SECURITY;

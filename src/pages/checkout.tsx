@@ -1,6 +1,6 @@
 ﻿"use client";
 import React, { useMemo, useReducer, useEffect, useState, useCallback } from "react";
-import { FaBirthdayCake, FaCheckCircle, FaSpinner, FaTrashAlt, FaGift } from "react-icons/fa";
+import { FaBirthdayCake, FaCheckCircle, FaSpinner, FaTrashAlt, FaGift, FaWhatsapp } from "react-icons/fa";
 import dynamic from "next/dynamic";
 import useSWR from "swr";
 import { useCart } from "@/context/CartContext";
@@ -8,6 +8,7 @@ import { useUser } from "@supabase/auth-helpers-react";
 import { useUserProfile, MAX_SAVED_ADDRESSES } from "@/context/UserContext";
 import type { AddressRecord, AddressCoords } from "@/context/UserContext";
 import Navbar from "@/components/Navbar";
+import { useChristmasSeason } from "@/components/ChristmasDecorations";
 import Seo from "@/components/Seo";
 import { BIRTHDAY_COUPON_CODE, BIRTHDAY_DISCOUNT_PERCENT, getBirthdayWeekBounds, formatBirthdayWeekRange } from "@/utils/birthday";
 import { MASUSHI_DAY_CODE, MASUSHI_DAY_PERCENT, isMasushiDayActive } from "@/utils/promos";
@@ -113,6 +114,7 @@ const salsasGratisPorUnidad = (it: CartItemLike): number => {
 };
 
 export default function Checkout() {
+  const isChristmas = useChristmasSeason();
   const { cart } = useCart();
   const user = useUser();
   const [state, dispatch] = useReducer(checkoutReducer, initialCheckoutState);
@@ -425,7 +427,7 @@ export default function Checkout() {
   const [submitting, setSubmitting] = useState(false);
   const [showOrderModal, setShowOrderModal] = useState(false);
   const [lastOrderId, setLastOrderId] = useState<number | null>(null);
-  const [lastOrderWhatsApp, setLastOrderWhatsApp] = useState<any>(null);
+  const [orderEmailStatus, setOrderEmailStatus] = useState<"sent" | "failed" | "unknown">("unknown");
   const [birthdayEligibility, setBirthdayEligibility] = useState<BirthdayEligibility | null>(null);
   const [birthdayStatusLoading, setBirthdayStatusLoading] = useState(false);
   const [skipBirthdayCoupon, setSkipBirthdayCoupon] = useState(false);
@@ -790,10 +792,18 @@ export default function Checkout() {
           };
         });
 
+      const idempotencyStorageKey = `masushi.pendingOrder.${user?.id ?? "anonymous"}`;
+      const savedIdempotencyKey = window.sessionStorage.getItem(idempotencyStorageKey);
+      const idempotencyKey = savedIdempotencyKey && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(savedIdempotencyKey)
+        ? savedIdempotencyKey
+        : window.crypto.randomUUID();
+      window.sessionStorage.setItem(idempotencyStorageKey, idempotencyKey);
+
       const resp = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          idempotency_key: idempotencyKey,
           items: orderItems,
           total: totalFinal,
           delivery_type: deliveryType,
@@ -831,9 +841,13 @@ export default function Checkout() {
         return;
       }
 
+      if (window.sessionStorage.getItem(idempotencyStorageKey) === idempotencyKey) {
+        window.sessionStorage.removeItem(idempotencyStorageKey);
+      }
+
       const oid = json?.order?.id ?? null;
       if (oid) setLastOrderId(oid as number);
-      setLastOrderWhatsApp(json?.whatsapp ?? null);
+      setOrderEmailStatus(json?.email?.status === "sent" ? "sent" : json?.email?.status === "failed" ? "failed" : "unknown");
       setShowOrderModal(true);
       fetchBirthdayEligibility();
       // Optionally clear cart here if you want: (not doing automatically)
@@ -1307,13 +1321,30 @@ export default function Checkout() {
             
             <div className="bg-[#93C021]/10 border border-[#93C021]/30 rounded-lg p-4 mb-4">
               <p className="text-neutral-200 text-center">
-                <span className="font-semibold text-white">Te llegará un mensaje automático de WhatsApp</span><br />
-                con el tiempo estimado de entrega.
+                {orderEmailStatus === "sent" ? (
+                  <span className="font-semibold text-white">Enviamos la confirmación de tu pedido a tu correo.</span>
+                ) : (
+                  <><span className="font-semibold text-white">No pudimos confirmar el envío del correo.</span><br />
+                    Tu pedido fue recibido. Si necesitas ayuda, contacta al local.</>
+                )}
               </p>
             </div>
 
             <div className="text-center text-sm text-neutral-400 mb-4">
-              Gracias por preferirnos 🥢
+              {isChristmas ? "¡Gracias por celebrar con Masushi! 🎄🥢" : "Gracias por preferirnos 🥢"}
+            </div>
+
+            <div className="text-center mb-4">
+              <p className="text-sm text-neutral-300 mb-3">¿Tienes dudas sobre tu pedido?</p>
+              <a
+                href="https://wa.me/56940873865"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center justify-center gap-2 rounded-full bg-[#25D366] px-6 py-3 font-medium text-black hover:bg-[#20bd5a] transition-colors"
+              >
+                <FaWhatsapp aria-hidden="true" />
+                Contactar por WhatsApp
+              </a>
             </div>
 
             <div className="flex justify-center">

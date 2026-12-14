@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 
-function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false } = {}) {
-  const calls = { email: [], whatsapp: [], local: [], errors: [] };
+function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false } = {}) {
+  const calls = { email: [], whatsapp: [], local: [], errors: [], count: [] };
   const order = { id: 123, user_id: 'user-id', total: 12000 };
   const query = {
     select() { return this; },
@@ -27,12 +27,22 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
       select() { return this; },
       eq() { return this; },
       single: async () => ({ data: { full_name: 'Ana', phone: '56912345678' }, error: null }),
+      maybeSingle: async () => profileCountFails
+        ? { data: null, error: new Error('Profile lookup failed') }
+        : { data: { legacy_order_count: 2 }, error: null },
     }),
   };
   const stubs = {
     '@supabase/auth-helpers-nextjs': { createPagesServerClient: () => supabase },
     '@supabase/supabase-js': { createClient: () => supabase },
     '@/server/supabase': admin,
+    '@/server/customerOrderCount': {
+      getCustomerOrderCount: async (userId, legacyCount) => {
+        calls.count.push({ userId, legacyCount });
+        if (countFails) throw new Error('Count failed');
+        return legacyCount + 3;
+      },
+    },
     '@/utils/sendWhatsapp': {
       sendWhatsAppMessage: async (...args) => { calls.whatsapp.push(args); return { ok: true }; },
       sendWhatsAppTemplate: async (...args) => { calls.whatsapp.push(args); return { ok: true }; },
@@ -105,11 +115,27 @@ test('new order sends customer email and local WhatsApp, not customer WhatsApp',
   assert.equal(state.res.body.email.status, 'sent');
   assert.equal(state.calls.email.length, 1);
   assert.equal(state.calls.email[0].email, 'cliente@example.com');
-  assert.equal(state.calls.email[0].payload.orderId, 123);
+  assert.equal(state.calls.email[0].payload.orderCount, 5);
+  assert.equal('orderId' in state.calls.email[0].payload, false);
+  assert.deepEqual(state.calls.count, [{ userId: 'user-id', legacyCount: 2 }]);
   assert.equal('estimatedTime' in state.calls.email[0].payload, false);
   assert.equal(state.calls.local.length, 1);
+  assert.equal(state.calls.local[0].orderId, 123);
   assert.equal(state.calls.local[0].customerPhone, '56912345678');
   assert.equal(state.calls.whatsapp.length, 0);
+});
+
+test('a count failure sends the confirmation without an incorrect number', async () => {
+  for (const options of [{ countFails: true }, { profileCountFails: true }]) {
+    const state = setup(options);
+    await state.handler(state.req, state.res);
+    assert.equal(state.res.statusCode, 200);
+    assert.equal(state.res.body.email.status, 'sent');
+    assert.equal(state.calls.email.length, 1);
+    assert.equal(state.calls.email[0].payload.orderCount, null);
+    assert.equal(state.calls.local.length, 1);
+    assert.ok(state.calls.errors.some(([message]) => message.includes('Failed to count customer orders')));
+  }
 });
 
 test('unverified sessions cannot create orders or send notifications', async () => {
@@ -161,6 +187,40 @@ test('duplicate order does not resend either notification', async () => {
   assert.equal(state.calls.local.length, 0);
   assert.equal(state.calls.email.length, 0);
   assert.equal(state.calls.whatsapp.length, 0);
+});
+
+test('customer order count includes only that user and their preserved history', async () => {
+  const source = fs.readFileSync(new URL('../../server/customerOrderCount.ts', import.meta.url), 'utf8');
+  const compiled = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
+  }).outputText;
+  let result = { count: 3, error: null };
+  const calls = [];
+  const admin = {
+    from(table) {
+      calls.push({ table });
+      return {
+        select(columns, options) { calls.push({ columns, options }); return this; },
+        eq(column, value) { calls.push({ column, value }); return Promise.resolve(result); },
+      };
+    },
+  };
+  const exports = {};
+  new Function('require', 'exports', compiled)((name) => {
+    if (name !== './supabase') throw new Error(`Unexpected dependency: ${name}`);
+    return { __esModule: true, default: admin };
+  }, exports);
+
+  assert.equal(await exports.getCustomerOrderCount('customer-1', 2), 5);
+  assert.deepEqual(calls, [
+    { table: 'orders' },
+    { columns: 'id', options: { count: 'exact', head: true } },
+    { column: 'user_id', value: 'customer-1' },
+  ]);
+  result = { count: null, error: new Error('Count failed') };
+  await assert.rejects(exports.getCustomerOrderCount('customer-1', 2), /Count failed/);
+  result = { count: null, error: null };
+  await assert.rejects(exports.getCustomerOrderCount('customer-1', 2), /Invalid customer order count/);
 });
 
 test('paid WhatsApp test endpoints are unavailable outside development', async () => {

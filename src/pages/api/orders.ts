@@ -4,6 +4,7 @@ import { notifyLocalNewOrder } from '@/utils/notifyLocalNewOrder';
 import sendEmail from '@/utils/sendEmail';
 import { sendOrderConfirmation } from '@/server/emails/orderConfirmation';
 import supabaseAdmin from '@/server/supabase';
+import { getCustomerOrderCount } from '@/server/customerOrderCount';
 import { buildFullName } from '@/utils/name';
 import { normalizePhone } from '@/utils/phone';
 import { COSTO_DELIVERY, fmt, paymentLabel } from '@/utils/checkout';
@@ -793,8 +794,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     let emailStatus: 'sent' | 'failed' = 'failed';
     try {
+      let orderCount: number | null = null;
+      try {
+        const { data: countProfile, error: countProfileError } = await supabaseAdmin
+          .from('profiles')
+          .select('legacy_order_count')
+          .eq('id', userId)
+          .maybeSingle();
+        if (countProfileError) throw countProfileError;
+        if (!countProfile) throw new Error('Customer profile not found');
+        const legacyCount = countProfile.legacy_order_count ?? 0;
+        const count = await getCustomerOrderCount(userId, legacyCount);
+        if (count < 1) throw new Error('New order missing from customer order count');
+        orderCount = count;
+      } catch (error) {
+        console.error('[orders] Failed to count customer orders for order', data.id, error);
+      }
+
       await sendOrderConfirmation(user.email, {
-        orderId: data.id,
+        orderCount,
         customerName,
         address: customerAddress,
         deliveryType: mode,

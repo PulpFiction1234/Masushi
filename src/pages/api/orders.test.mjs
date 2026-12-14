@@ -3,15 +3,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 
-function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false, diagnosticsFail = false } = {}) {
-  const calls = { email: [], whatsapp: [], local: [], errors: [], count: [], diagnostics: [] };
+function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false, diagnosticsFail = false, alertsEnabled = true } = {}) {
+  const calls = { email: [], whatsapp: [], local: [], errors: [], count: [], diagnostics: [], inserts: [] };
   const order = { id: 123, user_id: 'user-id', total: 12000 };
   const query = {
     select() { return this; },
     eq() { return this; },
     gte() { return this; },
     lt() { return this; },
-    insert() { return this; },
+    insert(value) { calls.inserts.push(value); return this; },
     maybeSingle: async () => ({ data: duplicate ? order : null, error: null }),
     single: async () => ({ data: order, error: null }),
     then(resolve, reject) { return Promise.resolve({ data: [], count: 1, error: null }).then(resolve, reject); },
@@ -89,7 +89,7 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
     if (!(name in stubs)) throw new Error(`Unexpected dependency: ${name}`);
     return stubs[name];
   };
-  const mockProcess = { env: { WHATSAPP_API_URL: 'mock', WHATSAPP_TOKEN: 'mock', INTERNAL_WHATSAPP_NUMBER: '56900000000' } };
+  const mockProcess = { env: { WHATSAPP_API_URL: 'mock', WHATSAPP_TOKEN: 'mock', INTERNAL_WHATSAPP_NUMBER: '56900000000', ADMIN_ORDER_ALERTS_ENABLED: alertsEnabled ? 'true' : 'false' } };
   new Function('require', 'exports', 'process', 'console', compiled)(mockedRequire, exports, mockProcess, {
     ...console,
     error: (...args) => { calls.errors.push(args); },
@@ -205,6 +205,40 @@ test('duplicate order does not resend either notification', async () => {
   assert.equal(state.calls.local.length, 0);
   assert.equal(state.calls.email.length, 0);
   assert.equal(state.calls.whatsapp.length, 0);
+  assert.equal(state.calls.inserts.length, 0);
+});
+
+test('new order stores its admin alert details in the same insert', async () => {
+  const state = setup();
+  Object.assign(state.req.body, {
+    customer: { name: 'Ana Pérez', phone: '56912345678' },
+    payment_method: 'efectivo',
+    pagar_con: 20000,
+    extras: 'Palitos: 2',
+    extrasDetalle: { palitosGratis: 2 },
+    observaciones: 'Sin cebolla',
+  });
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.deepEqual(state.calls.inserts[0].admin_order_details, {
+    customer_name: 'Ana Pérez',
+    customer_phone: '56912345678',
+    payment_method: 'efectivo',
+    pagar_con: 20000,
+    extras: 'Palitos: 2',
+    extras_detalle: { palitosGratis: 2 },
+    observations: 'Sin cebolla',
+    discount_label: null,
+    discount_amount: 0,
+    gift_card_amount: 0,
+  });
+});
+
+test('orders remain compatible with the old schema when alerts are disabled', async () => {
+  const state = setup({ alertsEnabled: false });
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal('admin_order_details' in state.calls.inserts[0], false);
 });
 
 test('customer order count includes only that user and their preserved history', async () => {

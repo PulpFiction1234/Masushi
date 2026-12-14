@@ -16,6 +16,7 @@ import { ChristmasSnow, ChristmasProvider } from "@/components/ChristmasDecorati
 import { SessionContextProvider } from "@supabase/auth-helpers-react";
 import { createPagesBrowserClient } from "@supabase/auth-helpers-nextjs";
 import { capturePasswordRecoveryUrl } from "@/utils/passwordRecovery";
+import AdminOrderAlerts from "@/components/admin/AdminOrderAlerts";
 
 const inclusiveSans = Inclusive_Sans({
   subsets: ["latin"],
@@ -81,6 +82,7 @@ export default function App({ Component, pageProps }: AppProps) {
             <ChristmasProvider>
               <ChristmasSnow />
               <Component {...pageProps} />
+              {router.pathname.startsWith("/admin/") && <AdminOrderAlerts />}
 
               {router.pathname !== "/checkout" && (
                 <FloatingCartButton onClick={() => setIsCartOpen(true)} />

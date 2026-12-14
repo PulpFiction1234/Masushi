@@ -1,6 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { createPagesServerClient } from '@supabase/auth-helpers-nextjs';
 import { notifyLocalNewOrder } from '@/utils/notifyLocalNewOrder';
+import { saveOrderSendResult } from '@/server/whatsappOrderDelivery';
 import sendEmail from '@/utils/sendEmail';
 import { sendOrderConfirmation } from '@/server/emails/orderConfirmation';
 import supabaseAdmin from '@/server/supabase';
@@ -778,6 +779,19 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         observations: observationsText,
       });
 
+      try {
+        await saveOrderSendResult(data.id, 'skipped' in localNotify
+          ? { status: 'skipped' }
+          : {
+              status: localNotify.result.ok ? 'accepted' : 'rejected',
+              httpStatus: localNotify.result.status,
+              body: localNotify.result.body,
+            });
+      } catch (error) {
+        console.error('[orders] Failed to save local WhatsApp delivery diagnostics', error);
+        whatsappResults.push({ warning: 'Could not save WhatsApp delivery diagnostics' });
+      }
+
       if ('skipped' in localNotify) {
         console.error('[orders] Local WhatsApp notification skipped:', localNotify.reason);
         whatsappResults.push({ warning: `Local WhatsApp skipped: ${localNotify.reason}` });
@@ -790,6 +804,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     } catch (e) {
       console.error('Error sending WhatsApp notifications', e);
       whatsappResults.push({ warning: `Error sending WhatsApp notifications: ${e instanceof Error ? e.message : String(e)}` });
+      try {
+        await saveOrderSendResult(data.id, { status: 'exception' });
+      } catch (error) {
+        console.error('[orders] Failed to save local WhatsApp delivery diagnostics', error);
+        whatsappResults.push({ warning: 'Could not save WhatsApp delivery diagnostics' });
+      }
     }
 
     let emailStatus: 'sent' | 'failed' = 'failed';

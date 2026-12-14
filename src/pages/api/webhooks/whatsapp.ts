@@ -1,6 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
 import crypto from 'crypto'
 import supabaseAdmin from '@/server/supabase'
+import { saveOrderStatusEvents } from '@/server/whatsappOrderDelivery'
+import { parseWhatsAppRecipient } from '@/utils/whatsappRecipient'
 
 // Simple webhook endpoint for WhatsApp Cloud API status updates.
 // - GET: used by Meta to verify the webhook (hub.mode=subscribe & hub.verify_token & hub.challenge)
@@ -21,8 +23,8 @@ async function getRawBody(req: NextApiRequest): Promise<Buffer> {
 }
 
 function verifySignature(req: NextApiRequest, rawBody: Buffer, appSecret: string): boolean {
-  const signature = req.headers['x-hub-signature-256'] as string | undefined
-  if (!signature) return false
+  const signature = req.headers['x-hub-signature-256']
+  if (typeof signature !== 'string') return false
   const hmac = crypto.createHmac('sha256', appSecret)
   hmac.update(rawBody)
   const expected = 'sha256=' + hmac.digest('hex')
@@ -53,6 +55,7 @@ async function persistIncomingMessages(body: any) {
     for (const change of changes) {
       const value = change?.value
       const messages = Array.isArray(value?.messages) ? value.messages : []
+      const contacts = Array.isArray(value?.contacts) ? value.contacts : []
       const metadata = value?.metadata || {}
 
       for (const msg of messages) {
@@ -60,16 +63,23 @@ async function persistIncomingMessages(body: any) {
         if (typeof waId !== 'string' || !waId.trim()) {
           throw new Error('Incoming WhatsApp message has no ID')
         }
-        const fromNumber = msg?.from || null
+        const from = typeof msg?.from === 'string' && msg.from.trim()
+          ? msg.from : msg?.from_user_id
+        const sender = typeof from === 'string' ? parseWhatsAppRecipient(from) : null
+        if (!sender) throw new Error('Incoming WhatsApp message has no valid sender')
         const toNumber = metadata?.phone_number_id || metadata?.display_phone_number || null
-        const profileName = msg?.profile?.name || value?.contacts?.[0]?.profile?.name || null
+        const contact = contacts.find((item: any) =>
+          (msg?.from_user_id && item?.user_id === msg.from_user_id) ||
+          (msg?.from && item?.wa_id === msg.from)
+        ) || (messages.length === 1 && contacts.length === 1 ? contacts[0] : null)
+        const profileName = msg?.profile?.name || contact?.profile?.name || contact?.profile?.username || null
         const type = msg?.type || null
         const textBody = extractTextBody(msg)
         const timestampMs = msg?.timestamp ? Number(msg.timestamp) * 1000 : null
 
         rows.set(waId, {
           wa_id: waId,
-          from_number: fromNumber,
+          from_number: sender.value,
           to_number: toNumber,
           profile_name: profileName,
           type,
@@ -127,9 +137,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
     try {
       await persistIncomingMessages(parsed)
+      await saveOrderStatusEvents(parsed)
     } catch (err) {
-      console.error('Failed to persist whatsapp messages', err)
-      return res.status(503).json({ error: 'Could not save WhatsApp messages' })
+      console.error('Failed to persist WhatsApp webhook events', err)
+      return res.status(503).json({ error: 'Could not save WhatsApp webhook events' })
     }
 
     return res.status(200).json({ ok: true })

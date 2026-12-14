@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import ts from 'typescript';
 
-function setup(upsert, env = { WHATSAPP_APP_SECRET: 'test-secret' }) {
+function setup(upsert, env = { WHATSAPP_APP_SECRET: 'test-secret' }, saveStatuses = async () => {}) {
   const calls = [];
   const errors = [];
   const admin = {
@@ -23,7 +23,18 @@ function setup(upsert, env = { WHATSAPP_APP_SECRET: 'test-secret' }) {
     compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
   }).outputText;
   const exports = {};
-  const mocks = { crypto, '@/server/supabase': admin };
+  const recipientSource = fs.readFileSync(new URL('../../../utils/whatsappRecipient.ts', import.meta.url), 'utf8');
+  const recipientCompiled = ts.transpileModule(recipientSource, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS },
+  }).outputText;
+  const recipients = {};
+  new Function('exports', recipientCompiled)(recipients);
+  const mocks = {
+    crypto,
+    '@/server/supabase': admin,
+    '@/utils/whatsappRecipient': recipients,
+    '@/server/whatsappOrderDelivery': { saveOrderStatusEvents: saveStatuses },
+  };
   new Function('require', 'exports', 'process', 'console', compiled)((name) => {
     if (!(name in mocks)) throw new Error(`Unexpected dependency: ${name}`);
     return mocks[name];
@@ -113,7 +124,7 @@ test('returns an error when saving fails and accepts idempotent retries', async 
   assert.equal(state.errors.length, 1);
 });
 
-test('status-only events succeed without writing and missing message IDs fail', async () => {
+test('unrelated status-only events succeed and missing message IDs fail', async () => {
   const state = setup(async () => ({ error: null }));
   const statusRes = state.response();
   await state.handler(state.request(event([])), statusRes);
@@ -126,11 +137,57 @@ test('status-only events succeed without writing and missing message IDs fail', 
   assert.equal(state.calls.length, 0);
 });
 
+test('returns 503 when delivery status persistence fails', async () => {
+  const state = setup(async () => ({ error: null }), { WHATSAPP_APP_SECRET: 'test-secret' },
+    async () => { throw new Error('Database unavailable'); });
+  const res = state.response();
+  await state.handler(state.request(event([])), res);
+  assert.equal(res.statusCode, 503);
+  assert.equal(state.errors.length, 1);
+});
+
+test('preserves phone conversations and stores identifier-only senders separately', async () => {
+  const state = setup(async () => ({ error: null }));
+  const res = state.response();
+  await state.handler(state.request(event([
+    { ...message, id: 'phone', from_user_id: 'CL.abc123' },
+    { ...message, id: 'bsuid', from: undefined, from_user_id: 'CL.abc123' },
+  ])), res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(state.calls[0].rows.map((row) => row.from_number), [message.from, 'CL.abc123']);
+});
+
+test('associates names with the matching sender in a batch', async () => {
+  const state = setup(async () => ({ error: null }));
+  const body = JSON.stringify({ entry: [{ changes: [{ value: {
+    contacts: [
+      { user_id: 'CL.first', profile: { name: 'Primero' } },
+      { user_id: 'CL.second', profile: { username: 'segundo' } },
+    ],
+    messages: [
+      { ...message, id: 'one', from: undefined, from_user_id: 'CL.second' },
+      { ...message, id: 'two', from: undefined, from_user_id: 'CL.first' },
+    ],
+  } }] }] });
+  const res = state.response();
+  await state.handler(state.request(body), res);
+  assert.equal(res.statusCode, 200);
+  assert.deepEqual(state.calls[0].rows.map((row) => row.profile_name), ['segundo', 'Primero']);
+});
+
+test('rejects messages without a usable phone or identifier for retry', async () => {
+  const state = setup(async () => ({ error: null }));
+  const res = state.response();
+  await state.handler(state.request(event([{ ...message, from: undefined, from_user_id: 'invalid' }])), res);
+  assert.equal(res.statusCode, 503);
+  assert.equal(state.calls.length, 0);
+});
+
 test('rejects malformed or invalid signatures without throwing', async () => {
   const secret = 'test-secret';
   const state = setup(async () => ({ error: null }), { WHATSAPP_APP_SECRET: secret });
   const body = event([message]);
-  for (const signature of [undefined, 'sha256=short', 'sha256=' + '0'.repeat(64)]) {
+  for (const signature of [undefined, ['invalid'], 'sha256=short', 'sha256=' + '0'.repeat(64)]) {
     const res = state.response();
     await state.handler(state.request(body, { 'x-hub-signature-256': signature }), res);
     assert.equal(res.statusCode, 401);

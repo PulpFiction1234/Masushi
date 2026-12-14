@@ -1,4 +1,5 @@
 import { sendWhatsAppTemplate } from '@/utils/sendWhatsapp';
+import { orderCallbackData } from '@/server/whatsappOrderDelivery';
 
 export type LocalOrderPayload = {
   orderId: number | string;
@@ -79,7 +80,8 @@ export async function notifyLocalNewOrder(payload: LocalOrderPayload): Promise<N
     digits,
     templateName,
     process.env.WHATSAPP_TEMPLATE_LANG || 'es_CL',
-    components
+    components,
+    orderCallbackData(payload.orderId)
   );
 
   return { target: digits, result };

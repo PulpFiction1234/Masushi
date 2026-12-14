@@ -2,7 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next';
 import supabaseAdmin from '@/server/supabase';
 
 // Admin: lista mensajes registrados desde el webhook de WhatsApp Cloud API.
-// Params: ?phone=569xxx (filtra por from_number) & ?limit=50 (max 200)
+// Params: ?phone=<phone or BSUID> (filtra por from_number) & ?limit=50 (max 200)
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'GET') return res.status(405).json({ error: 'Method not allowed' });
 

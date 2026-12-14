@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import ts from 'typescript';
 
-function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false } = {}) {
-  const calls = { email: [], whatsapp: [], local: [], errors: [], count: [] };
+function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false, diagnosticsFail = false } = {}) {
+  const calls = { email: [], whatsapp: [], local: [], errors: [], count: [], diagnostics: [] };
   const order = { id: 123, user_id: 'user-id', total: 12000 };
   const query = {
     select() { return this; },
@@ -36,6 +36,12 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
     '@supabase/auth-helpers-nextjs': { createPagesServerClient: () => supabase },
     '@supabase/supabase-js': { createClient: () => supabase },
     '@/server/supabase': admin,
+    '@/server/whatsappOrderDelivery': {
+      saveOrderSendResult: async (...args) => {
+        calls.diagnostics.push(args);
+        if (diagnosticsFail) throw new Error('Database unavailable');
+      },
+    },
     '@/server/customerOrderCount': {
       getCustomerOrderCount: async (userId, legacyCount) => {
         calls.count.push({ userId, legacyCount });
@@ -123,6 +129,7 @@ test('new order sends customer email and local WhatsApp, not customer WhatsApp',
   assert.equal(state.calls.local[0].orderId, 123);
   assert.equal(state.calls.local[0].customerPhone, '56912345678');
   assert.equal(state.calls.whatsapp.length, 0);
+  assert.equal(state.calls.diagnostics[0][1].status, 'accepted');
 });
 
 test('a count failure sends the confirmation without an incorrect number', async () => {
@@ -145,6 +152,17 @@ test('unverified sessions cannot create orders or send notifications', async () 
   assert.equal(state.calls.local.length, 0);
   assert.equal(state.calls.email.length, 0);
   assert.equal(state.calls.whatsapp.length, 0);
+  assert.equal(state.calls.diagnostics.length, 0);
+});
+
+test('diagnostic storage failure does not resend or prevent order confirmation', async () => {
+  const state = setup({ diagnosticsFail: true });
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal(state.calls.local.length, 1);
+  assert.equal(state.calls.email.length, 1);
+  assert.ok(state.res.body.whatsapp.some((entry) => entry.warning === 'Could not save WhatsApp delivery diagnostics'));
+  assert.ok(state.calls.errors.some(([message]) => message.includes('Failed to save local WhatsApp delivery diagnostics')));
 });
 
 test('email failure leaves the order and local notification intact', async () => {

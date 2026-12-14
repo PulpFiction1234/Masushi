@@ -1,17 +1,19 @@
+import { whatsappRecipientFields, type WhatsAppRecipient } from './whatsappRecipient';
+
 /**
  * sendWhatsAppMessage
  * - to: full phone number in international format without +, e.g. 56912345678
  * - message: plain text message
  *
  * Env vars used:
- * - WHATSAPP_API_URL: base url for provider (e.g. https://graph.facebook.com/v16.0/<PHONE_NUMBER_ID>/messages)
+ * - WHATSAPP_API_URL: Meta endpoint (e.g. https://graph.facebook.com/v27.0/<PHONE_NUMBER_ID>/messages)
  * - WHATSAPP_TOKEN: bearer token or API key
  * - WHATSAPP_SENDER: id of sender (phone number id for Meta WhatsApp Cloud API)
  */
 
 type SendResult = { ok: boolean; status: number; body?: unknown; error?: string };
 
-export async function sendWhatsAppMessage(to: string, message: string): Promise<SendResult> {
+export async function sendWhatsAppMessage(to: string, message: string, kind: WhatsAppRecipient['kind'] = 'phone'): Promise<SendResult> {
   const apiUrl = process.env.WHATSAPP_API_URL;
   const token = process.env.WHATSAPP_TOKEN;
   const sender = process.env.WHATSAPP_SENDER; // used for some providers
@@ -24,7 +26,8 @@ export async function sendWhatsAppMessage(to: string, message: string): Promise<
     // Default assume Meta/WhatsApp Cloud API JSON body
     const body = {
       messaging_product: 'whatsapp',
-      to,
+      recipient_type: 'individual',
+      ...whatsappRecipientFields({ kind, value: to }),
       type: 'text',
       text: { body: message },
     };
@@ -66,7 +69,8 @@ export async function sendWhatsAppTemplate(
   to: string,
   templateName: string,
   languageCode = 'es_CL',
-  components?: unknown[]
+  components?: unknown[],
+  callbackData?: string
 ): Promise<SendResult> {
   const apiUrl = process.env.WHATSAPP_API_URL;
   const token = process.env.WHATSAPP_TOKEN;
@@ -78,8 +82,10 @@ export async function sendWhatsAppTemplate(
   try {
     const body: {
       messaging_product: 'whatsapp';
+      recipient_type: 'individual';
       to: string;
       type: 'template';
+      biz_opaque_callback_data?: string;
       template: {
         name: string;
         language: { code: string };
@@ -87,6 +93,7 @@ export async function sendWhatsAppTemplate(
       };
     } = {
       messaging_product: 'whatsapp',
+      recipient_type: 'individual',
       to,
       type: 'template',
       template: {
@@ -96,6 +103,7 @@ export async function sendWhatsAppTemplate(
     };
 
     if (components) body.template.components = components;
+    if (callbackData) body.biz_opaque_callback_data = callbackData;
 
     const res = await fetch(apiUrl, {
       method: 'POST',

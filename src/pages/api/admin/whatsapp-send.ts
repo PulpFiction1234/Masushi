@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next'
 import { createPagesServerClient } from '@supabase/auth-helpers-nextjs'
 import supabaseAdmin from '@/server/supabase'
 import { sendWhatsAppMessage } from '@/utils/sendWhatsapp'
+import { parseWhatsAppRecipient, whatsappRecipientFields } from '@/utils/whatsappRecipient'
 
 export const runtime = 'nodejs'
 
@@ -34,10 +35,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   const textRaw = typeof req.body?.text === 'string' ? req.body.text : ''
   const buttonPayload = typeof req.body?.buttonPayload === 'string' ? req.body.buttonPayload : ''
   const buttonTitle = typeof req.body?.buttonTitle === 'string' ? req.body.buttonTitle : ''
-  const to = toRaw.replace(/\D/g, '')
+  const recipient = parseWhatsAppRecipient(toRaw)
   const text = textRaw.trim()
 
-  if (!to || to.length < 8) return res.status(400).json({ error: 'Destinatario inválido' })
+  if (!recipient) return res.status(400).json({ error: 'Destinatario inválido' })
   if (!text && !buttonPayload) return res.status(400).json({ error: 'Texto o payload requerido' })
 
   let sendResult
@@ -55,7 +56,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
       const body = {
         messaging_product: 'whatsapp',
-        to,
+        recipient_type: 'individual',
+        ...whatsappRecipientFields(recipient),
         type: 'button',
         button: { payload: buttonPayload },
       }
@@ -76,7 +78,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(500).json({ error: msg })
     }
   } else {
-    sendResult = await sendWhatsAppMessage(to, text)
+    sendResult = await sendWhatsAppMessage(recipient.value, text, recipient.kind)
   }
 
   if (!sendResult?.ok) {
@@ -85,7 +87,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   const body: any = sendResult?.body
   const waId = body?.messages?.[0]?.id || null
-  const fromNumber = to // usamos el número del cliente como clave de conversación
+  const fromNumber = recipient.value
   const phoneNumberId = extractPhoneNumberIdFromUrl(process.env.WHATSAPP_API_URL)
 
   try {

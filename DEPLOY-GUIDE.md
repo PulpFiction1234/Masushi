@@ -68,15 +68,22 @@ SUPABASE_SERVICE_ROLE_KEY=YOUR_SUPABASE_SERVICE_ROLE_KEY
 
 #### **WhatsApp (Privadas)**
 ```
-WHATSAPP_API_URL=https://graph.facebook.com/v16.0/860006433861553/messages
+WHATSAPP_API_URL=https://graph.facebook.com/v27.0/<PHONE_NUMBER_ID>/messages
 WHATSAPP_TOKEN=<WHATSAPP_TOKEN>
 WHATSAPP_TEMPLATE_NAME=confirmacion_cliente
 WHATSAPP_TEMPLATE_LANG=es_CL
 WHATSAPP_TEMPLATE_HEADER_LINK=https://www.masushi.cl/images/FotoMensajeWsp.png
 WHATSAPP_WEBHOOK_VERIFY_TOKEN=<WHATSAPP_WEBHOOK_VERIFY_TOKEN>
 LOCAL_WHATSAPP_TEMPLATE=nuevo_pedido_local
-LOCAL_WHATSAPP_NUMBER=56951869402
+LOCAL_WHATSAPP_NUMBER=<NUMERO_DEL_LOCAL>
 ```
+
+La versión usada para enviar la define `WHATSAPP_API_URL`; la versión elegida
+para el webhook en Meta es independiente. Meta retiró Graph API v16.0 y sus
+llamadas pueden actualizarse automáticamente a otra versión. Antes de cambiar
+la URL de producción, revisa la compatibilidad con la plantilla aprobada y el
+webhook; cambiarla no demuestra que un mensaje se haya entregado. Consulta la
+[guía de versiones de Meta](https://developers.facebook.com/docs/graph-api/guides/versioning).
 
 ### **⚠️ IMPORTANTE: Actualizar Template Name**
 La variable más importante a cambiar:
@@ -174,12 +181,37 @@ El webhook permite que tu aplicación reciba notificaciones en tiempo real cuand
 - Un cliente envía un mensaje
 - Un mensaje cambia de estado (enviado, entregado, leído)
 
-El chat guarda los mensajes entrantes en `whatsapp_messages`. Los eventos de
-estado se reciben, pero actualmente no se guardan ni se muestran en el chat.
+El chat guarda los mensajes entrantes en `whatsapp_messages`. Para diagnosticar
+los avisos de pedidos al local, aplica primero la migración aditiva
+`migrations/20261214_whatsapp_order_delivery_events.sql` y luego despliega el
+código. `whatsapp_order_delivery_events` guarda el identificador del pedido y
+del mensaje, los estados y códigos de error de Meta, sin guardar campos de
+teléfono ni el contenido. Los identificadores son datos operativos sensibles.
+Solo se registran estados de mensajes enviados con el identificador
+de correlación de pedidos; los pedidos anteriores no se pueden reconstruir.
+El registro es accesible únicamente mediante el servicio o el editor SQL de
+Supabase, no desde el chat. No envía ni reintenta mensajes.
+
+Para consultar los eventos más recientes en el editor SQL de Supabase:
+
+```sql
+SELECT order_id, status, wa_id, error_codes, http_status,
+       to_timestamp(provider_timestamp) AS fecha_meta, created_at
+FROM public.whatsapp_order_delivery_events
+ORDER BY created_at DESC
+LIMIT 100;
+```
+
+La respuesta HTTP 200 solo confirma que Meta aceptó la solicitud. `delivered`
+confirma la entrega; `read` también la implica. Los eventos pueden llegar fuera
+de orden o no llegar si el webhook no está funcionando.
 Ante un error al guardar un mensaje entrante, el webhook devuelve un error para
 que Meta pueda reintentar la entrega. Para validar las firmas, `WHATSAPP_APP_SECRET`
 debe coincidir con el secreto de la aplicación de Meta; es distinto del token
 de verificación del webhook.
+El campo `from_number` se usa como clave de conversación y también puede
+contener un identificador BSUID cuando WhatsApp no proporciona el teléfono.
+Estas conversaciones se mantienen separadas del historial por teléfono.
 
 ### **Configurar en Meta for Developers:**
 

@@ -3,7 +3,11 @@ import useSWR from 'swr';
 import AdminLayout from '@/components/admin/AdminLayout';
 import Seo from '@/components/Seo';
 
-const fetcher = (url: string) => fetch(url).then(r => r.json());
+const fetcher = async (url: string) => {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(`Error ${response.status}`);
+  return response.json();
+};
 
 const QUICK_REPLIES = ['Sí', 'No', 'OK', 'Recibido', 'Confirmo'];
 
@@ -66,8 +70,8 @@ export default function AdminChat() {
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  const { data: allData, isLoading: loadingAll, mutate: mutateAll } = useSWR('/api/admin/whatsapp-messages?limit=200', fetcher, { refreshInterval: 15000 });
-  const { data: convoData, isLoading: loadingConvo, mutate: mutateConvo } = useSWR(
+  const { data: allData, error: allError, isLoading: loadingAll, mutate: mutateAll } = useSWR('/api/admin/whatsapp-messages?limit=200', fetcher, { refreshInterval: 15000 });
+  const { data: convoData, error: convoError, isLoading: loadingConvo, mutate: mutateConvo } = useSWR(
     selectedPhone ? `/api/admin/whatsapp-messages?phone=${encodeURIComponent(selectedPhone)}` : null,
     fetcher,
     { refreshInterval: 10000 }
@@ -172,10 +176,12 @@ export default function AdminChat() {
               >Refrescar</button>
             </div>
             <div className="mt-3 text-xs text-gray-400">
-              Solo se muestran mensajes entrantes guardados desde el webhook.
+              Los clientes sin teléfono visible pueden aparecer en una conversación separada.
             </div>
             <div className="mt-3 space-y-2 max-h-[70vh] overflow-auto pr-1">
-              {loadingAll ? (
+              {allError ? (
+                <p className="text-sm text-red-300">No se pudieron cargar las conversaciones. Intenta refrescar.</p>
+              ) : loadingAll ? (
                 <p className="text-sm text-gray-400">Cargando…</p>
               ) : conversations.length === 0 ? (
                 <p className="text-sm text-gray-400">Sin mensajes registrados.</p>
@@ -218,7 +224,9 @@ export default function AdminChat() {
                   >Actualizar</button>
                 </div>
                 <div className="flex-1 space-y-3 overflow-auto pr-1">
-                  {loadingConvo ? (
+                  {convoError ? (
+                    <p className="text-sm text-red-300">No se pudieron cargar los mensajes. Intenta actualizar.</p>
+                  ) : loadingConvo ? (
                     <p className="text-sm text-gray-400">Cargando…</p>
                   ) : messages.length === 0 ? (
                     <p className="text-sm text-gray-400">Sin mensajes para este número.</p>
@@ -274,7 +282,7 @@ export default function AdminChat() {
                       {sending ? 'Enviando…' : 'Enviar'}
                     </button>
                   </div>
-                  <div className="mt-1 text-[11px] text-gray-400">Se envía como texto simple al número seleccionado.</div>
+                  <div className="mt-1 text-[11px] text-gray-400">Se envía como texto simple al destinatario seleccionado.</div>
                 </div>
               </div>
             )}

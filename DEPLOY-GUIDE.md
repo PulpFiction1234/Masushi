@@ -31,9 +31,10 @@ Esta guía te ayudará a subir los cambios al repositorio y configurar las varia
 3. Con una cuenta administradora, abre el panel y pulsa **Activar sonido** en el
    dispositivo del local. Comprueba el volumen y mantén el panel abierto y
    conectado; el navegador puede suspender pestañas en segundo plano.
-4. Los pedidos nuevos aparecen aproximadamente cada 20 segundos. La alarma
-   se repite hasta pulsar **Confirmar pedido visto**; la confirmación se comparte
-   entre administradores. Se muestran también los últimos 20 confirmados.
+4. Los pedidos nuevos aparecen aproximadamente cada 20 segundos. Cada pedido
+   suena una vez por navegador; **Confirmar pedido visto** registra que fue
+   revisado y comparte la confirmación entre administradores. Se muestran
+   también los últimos 20 confirmados.
 5. Los pedidos anteriores a la activación no incluyen los nuevos detalles
    y no aparecerán en este aviso. Si hay un error de conexión, revisa los pedidos
    por otro medio hasta recuperarla.

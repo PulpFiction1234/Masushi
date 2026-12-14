@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useRouter } from 'next/router';
 import { useUserProfile } from '@/context/UserContext';
 import { fmt, paymentLabel, type PaymentMethod } from '@/utils/checkout';
 
@@ -41,6 +43,7 @@ const EXTRA_LABELS: Record<string, string> = {
   palitosExtra: 'Palitos extra',
   ayudaPalitos: 'Ayuda palitos',
 };
+const SOUNDED_ORDERS_KEY = 'masushi.admin.soundedOrders';
 
 function OrderCard({ order, onAcknowledge, busy }: {
   order: Order;
@@ -55,14 +58,18 @@ function OrderCard({ order, onAcknowledge, busy }: {
 
   return (
     <article className="rounded-xl border border-white/15 bg-black/50 p-4 text-sm">
-      <div className="flex flex-wrap justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
         <strong className="text-base text-white">Pedido #{order.id}</strong>
         <span className="text-gray-400">{new Date(order.created_at).toLocaleString('es-CL', { timeZone: 'America/Santiago' })}</span>
       </div>
-      <p className="mt-2"><strong>Cliente:</strong> {details.customer_name || 'No registrado'} · {details.customer_phone || 'Sin teléfono'}</p>
-      <p><strong>Entrega:</strong> {Number(order.delivery_type) === 1 ? 'Delivery' : 'Retiro en local'}{order.address ? ` — ${order.address}` : ''}</p>
-      <p><strong>Pago:</strong> {payment || 'No indicado'}{details.pagar_con ? ` · Paga con ${fmt(Number(details.pagar_con))}` : ''}</p>
-      <ul className="my-2 list-disc space-y-1 pl-5">
+      <div className="mt-3 grid gap-2 text-gray-200 sm:grid-cols-2">
+        <p><strong>Cliente:</strong> {details.customer_name || 'No registrado'}</p>
+        <p><strong>Teléfono:</strong> {details.customer_phone || 'Sin teléfono'}</p>
+        <p><strong>Entrega:</strong> {Number(order.delivery_type) === 1 ? 'Delivery' : 'Retiro en local'}{order.address ? ` — ${order.address}` : ''}</p>
+        <p><strong>Pago:</strong> {payment || 'No indicado'}{details.pagar_con ? ` · Paga con ${fmt(Number(details.pagar_con))}` : ''}</p>
+      </div>
+      <p className="mt-4 font-semibold text-white">Productos</p>
+      <ul className="mt-2 list-disc space-y-1 pl-5 text-gray-200">
         {Array.isArray(order.items) && order.items.map((item, index) => (
           <li key={index}>
             {item.cantidad ?? 1} × {item.codigo ? `${item.codigo} ` : ''}{item.nombre || 'Producto'}
@@ -71,8 +78,8 @@ function OrderCard({ order, onAcknowledge, busy }: {
           </li>
         ))}
       </ul>
-      <p className="whitespace-pre-line"><strong>Extras:</strong> {details.extras || extras || 'Sin extras indicados'}</p>
-      <p className="whitespace-pre-line"><strong>Observaciones:</strong> {details.observations || 'Sin observaciones'}</p>
+      <p className="mt-3 whitespace-pre-line"><strong>Extras:</strong> {details.extras || extras || 'Sin extras indicados'}</p>
+      <p className="mt-2 whitespace-pre-line"><strong>Observaciones:</strong> {details.observations || 'Sin observaciones'}</p>
       {Boolean(details.discount_amount) && <p>{details.discount_label || 'Descuento'}: −{fmt(details.discount_amount || 0)}</p>}
       {Boolean(details.gift_card_amount) && <p>Gift card: −{fmt(details.gift_card_amount || 0)}</p>}
       <p className="mt-2 font-bold">Total: {fmt(Number(order.total))}</p>
@@ -87,7 +94,9 @@ function OrderCard({ order, onAcknowledge, busy }: {
 }
 
 export default function AdminOrderAlerts() {
+  const router = useRouter();
   const { isAdmin, loading } = useUserProfile();
+  const [target, setTarget] = useState<HTMLElement | null>(null);
   const [pending, setPending] = useState<Order[]>([]);
   const [recent, setRecent] = useState<Order[]>([]);
   const [open, setOpen] = useState(false);
@@ -95,10 +104,53 @@ export default function AdminOrderAlerts() {
   const [soundError, setSoundError] = useState('');
   const [connectionError, setConnectionError] = useState('');
   const [actionError, setActionError] = useState('');
+  const [storageError, setStorageError] = useState('');
   const [busyId, setBusyId] = useState<string | null>(null);
   const audio = useRef<AudioContext | null>(null);
   const knownIds = useRef(new Set<string>());
   const acknowledgedIds = useRef(new Set<string>());
+  const soundedIds = useRef(new Set<string>());
+
+  useEffect(() => {
+    setTarget(document.getElementById('admin-order-alerts'));
+  }, [router.asPath, isAdmin, loading]);
+
+  useEffect(() => {
+    const restoreSoundHistory = () => {
+      try {
+        const saved = window.localStorage.getItem(SOUNDED_ORDERS_KEY);
+        const ids: unknown = saved ? JSON.parse(saved) : [];
+        if (!Array.isArray(ids) || !ids.every(id => typeof id === 'string')) throw new Error('Invalid saved IDs');
+        for (const id of ids) soundedIds.current.add(id);
+      } catch (error) {
+        console.error('[admin:order-alerts] Could not restore sound history', error);
+        setStorageError('No se pudo recordar qué pedidos ya sonaron; podrían volver a sonar al recargar.');
+      }
+    };
+    const onStorage = (event: StorageEvent) => {
+      if (event.key === SOUNDED_ORDERS_KEY) restoreSoundHistory();
+    };
+    restoreSoundHistory();
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
+
+  const markSounded = useCallback((id: string) => {
+    soundedIds.current.add(id);
+    try {
+      const saved = window.localStorage.getItem(SOUNDED_ORDERS_KEY);
+      const previous: unknown = saved ? JSON.parse(saved) : [];
+      if (!Array.isArray(previous) || !previous.every(item => typeof item === 'string')) throw new Error('Invalid saved IDs');
+      for (const item of previous) soundedIds.current.add(item);
+      const ids = Array.from(soundedIds.current).slice(-5000);
+      window.localStorage.setItem(SOUNDED_ORDERS_KEY, JSON.stringify(ids));
+      soundedIds.current = new Set(ids);
+      setStorageError('');
+    } catch (error) {
+      console.error('[admin:order-alerts] Could not save sound history', error);
+      setStorageError('No se pudo recordar qué pedidos ya sonaron; podrían volver a sonar al recargar.');
+    }
+  }, []);
 
   const playSound = useCallback(async () => {
     try {
@@ -107,18 +159,16 @@ export default function AdminOrderAlerts() {
       if (context.state !== 'running') await context.resume();
       if (context.state !== 'running') throw new Error('Audio unavailable');
       const now = context.currentTime;
-      for (let index = 0; index < 3; index++) {
-        const oscillator = context.createOscillator();
-        const gain = context.createGain();
-        oscillator.type = 'sine';
-        oscillator.frequency.value = 880;
-        gain.gain.setValueAtTime(0.18, now + index * 0.3);
-        gain.gain.setValueAtTime(0, now + index * 0.3 + 0.2);
-        oscillator.connect(gain);
-        gain.connect(context.destination);
-        oscillator.start(now + index * 0.3);
-        oscillator.stop(now + index * 0.3 + 0.21);
-      }
+      const oscillator = context.createOscillator();
+      const gain = context.createGain();
+      oscillator.type = 'sine';
+      oscillator.frequency.value = 880;
+      gain.gain.setValueAtTime(0.18, now);
+      gain.gain.setValueAtTime(0, now + 0.35);
+      oscillator.connect(gain);
+      gain.connect(context.destination);
+      oscillator.start(now);
+      oscillator.stop(now + 0.36);
       setSoundError('');
       return true;
     } catch (error) {
@@ -176,10 +226,20 @@ export default function AdminOrderAlerts() {
 
   useEffect(() => {
     if (loading || !isAdmin || !soundEnabled || pending.length === 0) return;
-    void playSound();
-    const timer = setInterval(() => { void playSound(); }, 5000);
-    return () => clearInterval(timer);
-  }, [isAdmin, loading, soundEnabled, pending.length, playSound]);
+    let cancelled = false;
+    const soundNewOrders = async () => {
+      for (const order of pending) {
+        const id = String(order.id);
+        if (cancelled) return;
+        if (soundedIds.current.has(id)) continue;
+        if (!await playSound()) return;
+        markSounded(id);
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+    };
+    void soundNewOrders();
+    return () => { cancelled = true; };
+  }, [isAdmin, loading, soundEnabled, pending, playSound, markSounded]);
 
   useEffect(() => () => {
     if (audio.current) {
@@ -210,15 +270,22 @@ export default function AdminOrderAlerts() {
     }
   };
 
-  if (loading || !isAdmin) return null;
+  const enableSound = async () => {
+    if (!await playSound()) return;
+    const firstUnheard = pending.find(order => !soundedIds.current.has(String(order.id)));
+    if (firstUnheard) markSounded(String(firstUnheard.id));
+    setSoundEnabled(true);
+  };
 
-  return (
-    <section aria-label="Avisos de pedidos" className="fixed bottom-4 left-4 z-[60] w-[min(34rem,calc(100vw-2rem))] rounded-2xl border border-[#93C021]/50 bg-gray-950 text-white shadow-2xl">
+  if (loading || !isAdmin || !target) return null;
+
+  return createPortal(
+    <section aria-label="Avisos de pedidos" className="rounded-2xl border border-[#93C021]/50 bg-black/70 text-white shadow-xl">
       <div className="flex flex-wrap items-center justify-between gap-2 p-3">
         <button type="button" onClick={() => setOpen(value => !value)} aria-expanded={open} className="font-bold">
           Pedidos pendientes: {pending.length}{pending.length === 100 ? '+' : ''} {open ? '▾' : '▴'}
         </button>
-        <button type="button" onClick={() => { void playSound().then(setSoundEnabled); }}
+        <button type="button" onClick={() => { void enableSound(); }}
           className="rounded-lg border border-[#93C021] px-3 py-1 text-sm font-semibold">
           {soundEnabled ? 'Probar sonido' : 'Activar sonido'}
         </button>
@@ -226,12 +293,13 @@ export default function AdminOrderAlerts() {
       <div aria-live="polite" className="px-3 text-xs">
         {!soundEnabled && <p className="pb-2 text-yellow-300">Activa el sonido en este dispositivo y mantén el panel abierto.</p>}
         {soundError && <p className="pb-2 text-red-300">{soundError}</p>}
+        {storageError && <p className="pb-2 text-yellow-300">{storageError}</p>}
         {connectionError && <p className="pb-2 text-red-300">{connectionError}</p>}
         {actionError && <p className="pb-2 text-red-300">{actionError}</p>}
       </div>
       {open && (
         <div className="max-h-[65vh] space-y-3 overflow-y-auto border-t border-white/10 p-3">
-          <p className="text-xs text-gray-400">La alarma se repite hasta confirmar cada pedido. Actualización aproximada: 20 segundos.</p>
+          <p className="text-xs text-gray-400">Cada pedido suena una vez. Actualización aproximada: 20 segundos.</p>
           {pending.length === 0 && <p className="text-sm text-gray-300">No hay pedidos pendientes de confirmar.</p>}
           {pending.map(order => <OrderCard key={order.id} order={order} onAcknowledge={acknowledge} busy={busyId !== null} />)}
           {recent.length > 0 && (
@@ -244,6 +312,7 @@ export default function AdminOrderAlerts() {
           )}
         </div>
       )}
-    </section>
+    </section>,
+    target,
   );
 }

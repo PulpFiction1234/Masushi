@@ -174,6 +174,13 @@ El webhook permite que tu aplicación reciba notificaciones en tiempo real cuand
 - Un cliente envía un mensaje
 - Un mensaje cambia de estado (enviado, entregado, leído)
 
+El chat guarda los mensajes entrantes en `whatsapp_messages`. Los eventos de
+estado se reciben, pero actualmente no se guardan ni se muestran en el chat.
+Ante un error al guardar un mensaje entrante, el webhook devuelve un error para
+que Meta pueda reintentar la entrega. Para validar las firmas, `WHATSAPP_APP_SECRET`
+debe coincidir con el secreto de la aplicación de Meta; es distinto del token
+de verificación del webhook.
+
 ### **Configurar en Meta for Developers:**
 
 1. **Ir a Meta for Developers**
@@ -206,9 +213,7 @@ El webhook permite que tu aplicación reciba notificaciones en tiempo real cuand
 
 6. **Suscribirse a Eventos (Webhook Fields):**
    
-   Marca estas opciones:
-   - ✅ **messages** - Mensajes entrantes
-   - ✅ **message_status** - Estados de mensajes (opcional pero recomendado)
+   Suscríbete a **messages**, que incluye mensajes entrantes y eventos de estado.
 
 7. **Guardar Cambios**
 

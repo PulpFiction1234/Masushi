@@ -1,24 +1,15 @@
 import type { NextApiRequest, NextApiResponse } from 'next'
-import fs from 'fs'
-import path from 'path'
 import crypto from 'crypto'
 import supabaseAdmin from '@/server/supabase'
 
 // Simple webhook endpoint for WhatsApp Cloud API status updates.
 // - GET: used by Meta to verify the webhook (hub.mode=subscribe & hub.verify_token & hub.challenge)
-// - POST: receives events and appends them to logs/whatsapp-webhook.log
+// - POST: persists incoming messages for the admin chat
 
 export const config = {
   api: {
     bodyParser: false, // necesitamos el raw body para validar firma correctamente
   },
-}
-
-const LOG_DIR = path.join(process.cwd(), 'logs')
-const LOG_FILE = path.join(LOG_DIR, 'whatsapp-webhook.log')
-
-function ensureLogDir() {
-  if (!fs.existsSync(LOG_DIR)) fs.mkdirSync(LOG_DIR, { recursive: true })
 }
 
 async function getRawBody(req: NextApiRequest): Promise<Buffer> {
@@ -29,15 +20,16 @@ async function getRawBody(req: NextApiRequest): Promise<Buffer> {
   return Buffer.concat(chunks)
 }
 
-function verifySignature(req: NextApiRequest, rawBody: Buffer): boolean {
-  const appSecret = process.env.WHATSAPP_APP_SECRET
+function verifySignature(req: NextApiRequest, rawBody: Buffer, appSecret: string): boolean {
   const signature = req.headers['x-hub-signature-256'] as string | undefined
-  if (!appSecret) return true // sin secret configurado, no verificamos
-  if (!signature) return true // permitimos si Meta no envía firma (por compatibilidad)
+  if (!signature) return false
   const hmac = crypto.createHmac('sha256', appSecret)
   hmac.update(rawBody)
   const expected = 'sha256=' + hmac.digest('hex')
-  return crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature))
+  const expectedBuffer = Buffer.from(expected)
+  const signatureBuffer = Buffer.from(signature)
+  return expectedBuffer.length === signatureBuffer.length &&
+    crypto.timingSafeEqual(expectedBuffer, signatureBuffer)
 }
 
 function extractTextBody(msg: any): string | null {
@@ -54,7 +46,7 @@ function extractTextBody(msg: any): string | null {
 
 async function persistIncomingMessages(body: any) {
   const entries = Array.isArray(body?.entry) ? body.entry : []
-  const rows: Array<Record<string, any>> = []
+  const rows = new Map<string, Record<string, any>>()
 
   for (const entry of entries) {
     const changes = Array.isArray(entry?.changes) ? entry.changes : []
@@ -64,7 +56,10 @@ async function persistIncomingMessages(body: any) {
       const metadata = value?.metadata || {}
 
       for (const msg of messages) {
-        const waId = msg?.id || null
+        const waId = msg?.id
+        if (typeof waId !== 'string' || !waId.trim()) {
+          throw new Error('Incoming WhatsApp message has no ID')
+        }
         const fromNumber = msg?.from || null
         const toNumber = metadata?.phone_number_id || metadata?.display_phone_number || null
         const profileName = msg?.profile?.name || value?.contacts?.[0]?.profile?.name || null
@@ -72,7 +67,7 @@ async function persistIncomingMessages(body: any) {
         const textBody = extractTextBody(msg)
         const timestampMs = msg?.timestamp ? Number(msg.timestamp) * 1000 : null
 
-        rows.push({
+        rows.set(waId, {
           wa_id: waId,
           from_number: fromNumber,
           to_number: toNumber,
@@ -87,16 +82,12 @@ async function persistIncomingMessages(body: any) {
     }
   }
 
-  if (!rows.length) return
+  if (!rows.size) return
 
-  try {
-    const { error } = await supabaseAdmin
-      .from('whatsapp_messages')
-      .upsert(rows, { onConflict: 'wa_id' })
-    if (error) console.error('Failed to upsert whatsapp messages', error)
-  } catch (err) {
-    console.error('Error upserting whatsapp messages', err)
-  }
+  const { error } = await supabaseAdmin
+    .from('whatsapp_messages')
+    .upsert(Array.from(rows.values()), { onConflict: 'wa_id' })
+  if (error) throw error
 }
 
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
@@ -112,6 +103,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   }
 
   if (req.method === 'POST') {
+    const appSecret = process.env.WHATSAPP_APP_SECRET
+    if (!appSecret) {
+      console.error('WhatsApp app secret is not configured')
+      return res.status(503).send('Webhook unavailable')
+    }
+
     const rawBody = await getRawBody(req)
 
     let parsed: any
@@ -122,30 +119,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(400).send('Invalid JSON')
     }
 
-    const ok = verifySignature(req, rawBody)
+    const ok = verifySignature(req, rawBody, appSecret)
     if (!ok) {
       console.error('Webhook signature verification failed')
       return res.status(401).send('Invalid signature')
     }
 
-    ensureLogDir()
-    const entry = {
-      receivedAt: new Date().toISOString(),
-      headers: req.headers,
-      body: parsed,
-    }
     try {
-      fs.appendFileSync(LOG_FILE, JSON.stringify(entry, null, 2) + '\n---\n')
+      await persistIncomingMessages(parsed)
     } catch (err) {
-      console.error('Failed to write webhook log', err)
-    }
-    // Also print to console for immediate dev feedback
-    console.log('WhatsApp webhook event received:', JSON.stringify(parsed))
-
-    // Persist inbound messages for admin chat view (best-effort; non-blocking)
-    persistIncomingMessages(parsed).catch(err => {
       console.error('Failed to persist whatsapp messages', err)
-    })
+      return res.status(503).json({ error: 'Could not save WhatsApp messages' })
+    }
 
     return res.status(200).json({ ok: true })
   }
@@ -153,4 +138,3 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   res.setHeader('Allow', 'GET, POST')
   res.status(405).end('Method Not Allowed')
 }
-// (duplicate handler removed) - keep the primary implementation above

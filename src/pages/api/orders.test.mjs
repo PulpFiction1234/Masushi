@@ -9,7 +9,7 @@ const nameCode = ts.transpileModule(fs.readFileSync(new URL('../../utils/name.ts
 }).outputText;
 new Function('exports', nameCode)(nameHelpers);
 
-function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false, diagnosticsFail = false, alertsEnabled = true, customerProfile = { full_name: 'Ana', phone: '56912345678' }, customerProfileError = null } = {}) {
+function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false, diagnosticsFail = false, customerProfile = { full_name: 'Ana', phone: '56912345678' }, customerProfileError = null } = {}) {
   const calls = { email: [], whatsapp: [], local: [], errors: [], count: [], diagnostics: [], inserts: [] };
   const order = { id: 123, user_id: 'user-id', total: 12000 };
   const query = {
@@ -95,7 +95,7 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
     if (!(name in stubs)) throw new Error(`Unexpected dependency: ${name}`);
     return stubs[name];
   };
-  const mockProcess = { env: { WHATSAPP_API_URL: 'mock', WHATSAPP_TOKEN: 'mock', INTERNAL_WHATSAPP_NUMBER: '56900000000', ADMIN_ORDER_ALERTS_ENABLED: alertsEnabled ? 'true' : 'false' } };
+  const mockProcess = { env: { WHATSAPP_API_URL: 'mock', WHATSAPP_TOKEN: 'mock', INTERNAL_WHATSAPP_NUMBER: '56900000000' } };
   new Function('require', 'exports', 'process', 'console', compiled)(mockedRequire, exports, mockProcess, {
     ...console,
     error: (...args) => { calls.errors.push(args); },
@@ -214,46 +214,20 @@ test('duplicate order does not resend either notification', async () => {
   assert.equal(state.calls.inserts.length, 0);
 });
 
-test('new order stores its admin alert details in the same insert', async () => {
+test('new orders do not write admin alert details', async () => {
   const state = setup();
-  Object.assign(state.req.body, {
-    customer: { name: 'Ana Pérez', phone: '56912345678' },
-    payment_method: 'efectivo',
-    pagar_con: 20000,
-    extras: 'Palitos: 2',
-    extrasDetalle: { palitosGratis: 2 },
-    observaciones: 'Sin cebolla',
-  });
-  await state.handler(state.req, state.res);
-  assert.equal(state.res.statusCode, 200);
-  assert.deepEqual(state.calls.inserts[0].admin_order_details, {
-    customer_name: 'Ana',
-    customer_phone: '56912345678',
-    payment_method: 'efectivo',
-    pagar_con: 20000,
-    extras: 'Palitos: 2',
-    extras_detalle: { palitosGratis: 2 },
-    observations: 'Sin cebolla',
-    discount_label: null,
-    discount_amount: 0,
-    gift_card_amount: 0,
-  });
-});
-
-test('orders remain compatible with the old schema when alerts are disabled', async () => {
-  const state = setup({ alertsEnabled: false });
   await state.handler(state.req, state.res);
   assert.equal(state.res.statusCode, 200);
   assert.equal('admin_order_details' in state.calls.inserts[0], false);
 });
 
-test('stores the profile when checkout sends empty customer fields', async () => {
+test('uses the profile for the local message when checkout sends empty customer fields', async () => {
   const state = setup({ customerProfile: { full_name: 'Ana', apellido_paterno: 'Pérez', phone: '56912345678' } });
   state.req.body.customer = { name: ' ', phone: '' };
   await state.handler(state.req, state.res);
   assert.equal(state.res.statusCode, 200);
-  assert.equal(state.calls.inserts[0].admin_order_details.customer_name, 'Ana Pérez');
-  assert.equal(state.calls.inserts[0].admin_order_details.customer_phone, '56912345678');
+  assert.equal(state.calls.local[0].customerName, '*Ana Pérez*');
+  assert.equal(state.calls.local[0].customerPhone, '56912345678');
 });
 
 test('uses supplied customer details when the profile cannot be loaded', async () => {
@@ -261,8 +235,8 @@ test('uses supplied customer details when the profile cannot be loaded', async (
   state.req.body.customer = { name: ' Cliente ', phone: ' 12345678 ' };
   await state.handler(state.req, state.res);
   assert.equal(state.res.statusCode, 200);
-  assert.equal(state.calls.inserts[0].admin_order_details.customer_name, 'Cliente');
-  assert.equal(state.calls.inserts[0].admin_order_details.customer_phone, '12345678');
+  assert.equal(state.calls.local[0].customerName, '*Cliente*');
+  assert.equal(state.calls.local[0].customerPhone, '12345678');
   assert.ok(state.calls.errors.some(([message]) => message.includes('Failed to load customer profile')));
 });
 

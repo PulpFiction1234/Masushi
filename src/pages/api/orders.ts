@@ -356,18 +356,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         total: finalTotal,
         delivery_type: deliveryTypeValue,
         address: address || null,
-        ...(process.env.ADMIN_ORDER_ALERTS_ENABLED === 'true' ? { admin_order_details: {
-          customer_name: customerName,
-          customer_phone: customerPhoneRaw,
-          payment_method: typeof payment_method === 'string' ? payment_method : null,
-          pagar_con: payment_method === 'efectivo' && pagar_con ? pagar_con : null,
-          extras: typeof req.body.extras === 'string' ? req.body.extras : '',
-          extras_detalle: req.body.extrasDetalle ?? null,
-          observations: typeof req.body.observaciones === 'string' ? req.body.observaciones : '',
-          discount_label: discountLabel,
-          discount_amount: discountAmount,
-          gift_card_amount: appliedGiftCard?.amountUsed ?? 0,
-        } } : {}),
       })
       .select()
       .single();

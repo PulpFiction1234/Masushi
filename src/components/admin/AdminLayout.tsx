@@ -168,7 +168,6 @@ export default function AdminLayout({ children, title }: { children: React.React
         </aside>
 
         <main className="flex-1 space-y-4">
-          <div id="admin-order-alerts" />
           <div className="rounded-3xl border border-white/5 bg-black/70 p-5 shadow-2xl md:p-7">
             {title && (
               <div className="border-b border-white/5 pb-5">

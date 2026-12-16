@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import ts from 'typescript';
 
-function setup(upsert, env = { WHATSAPP_APP_SECRET: 'test-secret' }, saveStatuses = async () => {}) {
+function setup(upsert, env = { WHATSAPP_APP_SECRET: 'test-secret' }, saveStatuses = async () => {}, saveAccounts = async () => {}) {
   const calls = [];
   const errors = [];
   const admin = {
@@ -34,6 +34,7 @@ function setup(upsert, env = { WHATSAPP_APP_SECRET: 'test-secret' }, saveStatuse
     '@/server/supabase': admin,
     '@/utils/whatsappRecipient': recipients,
     '@/server/whatsappOrderDelivery': { saveOrderStatusEvents: saveStatuses },
+    '@/server/whatsappAccountEvents': { saveAccountUpdateEvents: saveAccounts },
   };
   new Function('require', 'exports', 'process', 'console', compiled)((name) => {
     if (!(name in mocks)) throw new Error(`Unexpected dependency: ${name}`);
@@ -144,6 +145,34 @@ test('returns 503 when delivery status persistence fails', async () => {
   await state.handler(state.request(event([])), res);
   assert.equal(res.statusCode, 503);
   assert.equal(state.errors.length, 1);
+});
+
+test('returns 503 when account event persistence fails', async () => {
+  const state = setup(async () => ({ error: null }), { WHATSAPP_APP_SECRET: 'test-secret' },
+    async () => {}, async () => { throw new Error('Database unavailable'); });
+  const res = state.response();
+  await state.handler(state.request(event([])), res);
+  assert.equal(res.statusCode, 503);
+  assert.equal(state.errors.length, 1);
+});
+
+test('waits for signed account updates to be saved before responding', async () => {
+  let finish;
+  const pending = new Promise((resolve) => { finish = resolve; });
+  let received;
+  const state = setup(async () => ({ error: null }), { WHATSAPP_APP_SECRET: 'test-secret' },
+    async () => {}, async (body) => { received = body; await pending; });
+  const body = JSON.stringify({ entry: [{ id: 'account', time: 1700000000, changes: [
+    { field: 'account_update', value: { event: 'ACCOUNT_RESTRICTION' } },
+  ] }] });
+  const res = state.response();
+  const response = state.handler(state.request(body), res);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(res.statusCode, 0);
+  assert.equal(received.entry[0].changes[0].value.event, 'ACCOUNT_RESTRICTION');
+  finish();
+  await response;
+  assert.equal(res.statusCode, 200);
 });
 
 test('preserves phone conversations and stores identifier-only senders separately', async () => {

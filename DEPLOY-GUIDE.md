@@ -213,6 +213,29 @@ LIMIT 100;
 La respuesta HTTP 200 solo confirma que Meta aceptó la solicitud. `delivered`
 confirma la entrega; `read` también la implica. Los eventos pueden llegar fuera
 de orden o no llegar si el webhook no está funcionando.
+
+Para registrar futuros avisos de restricciones de Meta, aplica primero
+`migrations/20261216_whatsapp_account_events.sql` en Supabase, despliega este
+código y solo entonces suscribe el campo `account_update` en Meta. La tabla es
+privada para `service_role`; conserva el tipo de evento, cuenta, fecha de Meta y
+datos estructurados de infracción, bloqueo y restricciones, sin el teléfono ni
+el contenido íntegro recibido. No envía mensajes ni genera un historial de
+eventos anteriores a la suscripción. Si no puede guardar el evento, el webhook
+responde 503 para que Meta pueda reintentarlo.
+
+Consulta los eventos desde el editor SQL de Supabase:
+
+```sql
+SELECT event, to_timestamp(provider_timestamp) AS fecha_meta,
+       violation_type, ban_state, ban_date, restrictions, created_at
+FROM public.whatsapp_account_events
+ORDER BY created_at DESC
+LIMIT 20;
+```
+
+Una tabla vacía no demuestra que la cuenta no tenga restricciones; revisa
+también el Centro de ayuda empresarial de Meta. Este registro no resuelve
+restricciones ni confirma que lleguen los mensajes al local.
 Ante un error al guardar un mensaje entrante, el webhook devuelve un error para
 que Meta pueda reintentar la entrega. Para validar las firmas, `WHATSAPP_APP_SECRET`
 debe coincidir con el secreto de la aplicación de Meta; es distinto del token

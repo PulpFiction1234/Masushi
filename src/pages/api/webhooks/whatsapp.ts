@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from 'next'
 import crypto from 'crypto'
 import supabaseAdmin from '@/server/supabase'
 import { saveOrderStatusEvents } from '@/server/whatsappOrderDelivery'
+import { saveAccountUpdateEvents } from '@/server/whatsappAccountEvents'
 import { parseWhatsAppRecipient } from '@/utils/whatsappRecipient'
 
 // Simple webhook endpoint for WhatsApp Cloud API status updates.
@@ -138,6 +139,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     try {
       await persistIncomingMessages(parsed)
       await saveOrderStatusEvents(parsed)
+      await saveAccountUpdateEvents(parsed)
     } catch (err) {
       console.error('Failed to persist WhatsApp webhook events', err)
       return res.status(503).json({ error: 'Could not save WhatsApp webhook events' })

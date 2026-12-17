@@ -101,20 +101,23 @@ async function persistIncomingMessages(body: any) {
   if (error) throw error
 }
 
-export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+export async function handleWhatsAppWebhook(
+  req: NextApiRequest,
+  res: NextApiResponse,
+  verifyToken: string | undefined,
+  appSecret: string | undefined,
+) {
   if (req.method === 'GET') {
     const mode = req.query['hub.mode']
     const token = req.query['hub.verify_token']
     const challenge = req.query['hub.challenge']
-    const expected = process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN
-    if (mode === 'subscribe' && token && expected && token === expected) {
+    if (mode === 'subscribe' && token && verifyToken && token === verifyToken) {
       return res.status(200).send(String(challenge))
     }
     return res.status(403).send('Forbidden')
   }
 
   if (req.method === 'POST') {
-    const appSecret = process.env.WHATSAPP_APP_SECRET
     if (!appSecret) {
       console.error('WhatsApp app secret is not configured')
       return res.status(503).send('Webhook unavailable')
@@ -150,4 +153,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
   res.setHeader('Allow', 'GET, POST')
   res.status(405).end('Method Not Allowed')
+}
+
+export default async function handler(req: NextApiRequest, res: NextApiResponse) {
+  return handleWhatsAppWebhook(req, res, process.env.WHATSAPP_WEBHOOK_VERIFY_TOKEN, process.env.WHATSAPP_APP_SECRET)
 }

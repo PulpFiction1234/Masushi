@@ -244,6 +244,19 @@ El campo `from_number` se usa como clave de conversación y también puede
 contener un identificador BSUID cuando WhatsApp no proporciona el teléfono.
 Estas conversaciones se mantienen separadas del historial por teléfono.
 
+### Preparar una segunda aplicación sin interrumpir la anterior
+
+La ruta `/api/webhooks/whatsapp-new` valida exclusivamente el secreto de la
+aplicación nueva en `WHATSAPP_NEW_APP_SECRET` y su token de verificación en
+`WHATSAPP_NEW_WEBHOOK_VERIFY_TOKEN`. Configura ambas variables privadas en
+Vercel y redespliega antes de verificar la URL en Meta. El token de verificación
+es una cadena secreta elegida por el administrador, distinta del secreto de la
+app y del token de acceso. No sustituyas las variables de la app anterior.
+Ambas rutas guardan mensajes y diagnósticos en las mismas tablas existentes.
+Publica la app nueva y suscribe `messages` y `account_update` para recibir
+eventos de producción; confirma el funcionamiento antes de retirar la anterior.
+Esto solo prepara la recepción: no cambia el número emisor ni el token de envío.
+
 ### **Configurar en Meta for Developers:**
 
 1. **Ir a Meta for Developers**

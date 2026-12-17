@@ -59,7 +59,7 @@ function setup(upsert, env = { WHATSAPP_APP_SECRET: 'test-secret' }, saveStatuse
     json(body) { this.body = body; return this; },
     send(body) { this.body = body; return this; },
   });
-  return { handler: exports.default, calls, errors, request, response };
+  return { handler: exports.default, handleWhatsAppWebhook: exports.handleWhatsAppWebhook, calls, errors, request, response };
 }
 
 const message = {
@@ -235,4 +235,33 @@ test('fails closed when the app secret is missing', async () => {
   assert.equal(res.statusCode, 503);
   assert.equal(state.calls.length, 0);
   assert.equal(state.errors.length, 1);
+});
+
+test('new webhook uses only its own verification token and app secret', async () => {
+  const state = setup(async () => ({ error: null }), {
+    WHATSAPP_APP_SECRET: 'old-secret', WHATSAPP_WEBHOOK_VERIFY_TOKEN: 'old-token',
+  });
+  const source = fs.readFileSync(new URL('./whatsapp-new.ts', import.meta.url), 'utf8');
+  const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS } }).outputText;
+  const exports = {};
+  new Function('require', 'exports', 'process', code)((name) => {
+    if (name !== './whatsapp') throw new Error(`Unexpected dependency: ${name}`);
+    return { handleWhatsAppWebhook: state.handleWhatsAppWebhook };
+  }, exports, { env: { WHATSAPP_NEW_APP_SECRET: 'new-secret', WHATSAPP_NEW_WEBHOOK_VERIFY_TOKEN: 'new-token' } });
+  assert.equal(exports.config.api.bodyParser, false);
+
+  for (const [token, expected] of [['old-token', 403], ['new-token', 200]]) {
+    const res = state.response();
+    await exports.default({ method: 'GET', query: {
+      'hub.mode': 'subscribe', 'hub.verify_token': token, 'hub.challenge': 'challenge',
+    } }, res);
+    assert.equal(res.statusCode, expected);
+  }
+  const body = event([]);
+  for (const [secret, expected] of [['old-secret', 401], ['new-secret', 200]]) {
+    const res = state.response();
+    const signature = 'sha256=' + crypto.createHmac('sha256', secret).update(body).digest('hex');
+    await exports.default(state.request(body, { 'x-hub-signature-256': signature }), res);
+    assert.equal(res.statusCode, expected);
+  }
 });

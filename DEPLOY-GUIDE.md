@@ -214,6 +214,13 @@ La respuesta HTTP 200 solo confirma que Meta aceptó la solicitud. `delivered`
 confirma la entrega; `read` también la implica. Los eventos pueden llegar fuera
 de orden o no llegar si el webhook no está funcionando.
 
+Para diagnosticar temporalmente fallos nuevos, configura en Vercel
+`WHATSAPP_ERROR_DETAILS_LOGGING=true` y redespliega. Los detalles que Meta
+proporcione aparecen en los logs privados de la ruta del webhook; se ocultan
+patrones de teléfonos, correos, URL y credenciales, pero podrían permanecer
+otros datos personales. No se guarda el evento completo ni se recuperan detalles
+anteriores. Desactiva la variable y redespliega al terminar el diagnóstico.
+
 Para registrar futuros avisos de restricciones de Meta, aplica primero
 `migrations/20261216_whatsapp_account_events.sql` en Supabase, despliega este
 código y solo entonces suscribe el campo `account_update` en Meta. La tabla es

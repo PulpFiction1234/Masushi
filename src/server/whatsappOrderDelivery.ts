@@ -25,6 +25,17 @@ function errorCodes(value: unknown): number[] {
   });
 }
 
+function redactErrorText(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.trim()) return undefined;
+  return value
+    .replace(/https?:\/\/\S+/gi, '[URL]')
+    .replace(/\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi, '[email]')
+    .replace(/\b(?:bearer|token|password|secret)\s*[:=]?\s*\S+/gi, '[credential]')
+    .replace(/\+?\d[\d\s().-]{6,}\d/g, '[number]')
+    .replace(/[\r\n\t]+/g, ' ')
+    .slice(0, 500);
+}
+
 export function orderCallbackData(orderId: string | number): string {
   return `local-order:${orderId}`;
 }
@@ -54,6 +65,7 @@ export async function saveOrderSendResult(
 
 export async function saveOrderStatusEvents(body: unknown): Promise<void> {
   const rows = new Map<string, DeliveryEvent>();
+  const diagnostics = new Map<string, { orderId: string; errors: Array<{ code: number; title?: string; details?: string }> }>();
   const entries = record(body)?.entry;
   for (const entry of Array.isArray(entries) ? entries : []) {
     const changes = record(entry)?.changes;
@@ -82,6 +94,20 @@ export async function saveOrderStatusEvents(body: unknown): Promise<void> {
           provider_timestamp: timestamp,
           error_codes: codes,
         });
+        if (status.status === 'failed' && process.env.WHATSAPP_ERROR_DETAILS_LOGGING === 'true') {
+          const errors = Array.isArray(status.errors) ? status.errors : [];
+          const details = errors.flatMap((item) => {
+            const error = record(item);
+            const code = error?.code;
+            if (typeof code !== 'number' || !Number.isInteger(code) || code < 0 || code > 2147483647) return [];
+            return [{
+              code,
+              title: redactErrorText(error?.title),
+              details: redactErrorText(record(error?.error_data)?.details),
+            }];
+          });
+          diagnostics.set(key, { orderId: callback.slice('local-order:'.length), errors: details });
+        }
       }
     }
   }
@@ -89,4 +115,7 @@ export async function saveOrderStatusEvents(body: unknown): Promise<void> {
   const { error } = await supabaseAdmin.from('whatsapp_order_delivery_events')
     .upsert(Array.from(rows.values()), { onConflict: 'event_key', ignoreDuplicates: true });
   if (error) throw error;
+  diagnostics.forEach((diagnostic) => {
+    console.error('[whatsapp] Order delivery failed:', diagnostic);
+  });
 }

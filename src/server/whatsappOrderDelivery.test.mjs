@@ -4,8 +4,9 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import ts from 'typescript';
 
-function setup() {
+function setup(env = {}) {
   const writes = [];
+  const logs = [];
   let failure = null;
   const admin = {
     from(table) {
@@ -21,12 +22,12 @@ function setup() {
     compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
   }).outputText;
   const exports = {};
-  new Function('require', 'exports', compiled)((name) => {
+  new Function('require', 'exports', 'process', 'console', compiled)((name) => {
     if (name === 'crypto') return crypto;
     if (name === '@/server/supabase') return admin;
     throw new Error(`Unexpected dependency: ${name}`);
-  }, exports);
-  return { ...exports, writes, fail: () => { failure = new Error('DB unavailable'); } };
+  }, exports, { env }, { ...console, error: (...args) => logs.push(args) });
+  return { ...exports, writes, logs, fail: () => { failure = new Error('DB unavailable'); } };
 }
 
 test('records Meta acceptance and message id without phone numbers or message contents', async () => {
@@ -70,6 +71,29 @@ test('propagates persistence failures and rejects malformed correlated status', 
   ] } }] }] }), /Invalid WhatsApp order status/);
   state.fail();
   await assert.rejects(() => state.saveOrderSendResult(123, { status: 'rejected' }), /DB unavailable/);
+});
+
+test('logs redacted Meta failure details only when explicitly enabled', async () => {
+  const status = {
+    biz_opaque_callback_data: 'local-order:123', id: 'wamid.example', status: 'failed',
+    timestamp: '1700000000', recipient_id: 'private recipient',
+    errors: [{ code: 131000, title: 'Unable to send', error_data: {
+      details: 'Call +56 9 1234 5678 or email user@example.com; token: abc123',
+    } }],
+  };
+  const body = { entry: [{ changes: [{ value: { statuses: [status, status] } }] }] };
+  const disabled = setup();
+  await disabled.saveOrderStatusEvents(body);
+  assert.equal(disabled.logs.length, 0);
+
+  const enabled = setup({ WHATSAPP_ERROR_DETAILS_LOGGING: 'true' });
+  await enabled.saveOrderStatusEvents(body);
+  assert.equal(enabled.logs.length, 1);
+  const text = JSON.stringify(enabled.logs);
+  assert.match(text, /131000/);
+  assert.match(text, /Unable to send/);
+  assert.doesNotMatch(text, /1234 5678|user@example\.com|abc123|private recipient/);
+  assert.equal(enabled.writes[0].rows[0].error_codes[0], 131000);
 });
 
 test('order template includes a correlation marker without changing its recipient', async () => {

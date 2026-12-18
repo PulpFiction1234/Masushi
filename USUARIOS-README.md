@@ -104,16 +104,10 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=tu-clave-anonima
 SUPABASE_URL=https://tu-proyecto.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=tu-clave-service-role
 
-# WhatsApp / proveedor de mensajería (opcional - si quieres notificaciones automáticas)
-# Ejemplo para Meta WhatsApp Cloud API:
-# WHATSAPP_API_URL=https://graph.facebook.com/v16.0/<PHONE_NUMBER_ID>/messages
-# WHATSAPP_TOKEN=<ACCESS_TOKEN>
-# LOCAL_WHATSAPP_TEMPLATE=nuevo_pedido_local
-# LOCAL_WHATSAPP_NUMBER=<telefono_del_local>
-# WHATSAPP_TEMPLATE_LANG=es_CL
-
-# Nota: WHATSAPP_SENDER puede usarse para algunos proveedores que requieren un sender id.
 ```
+
+Las variables privadas de WhatsApp se documentan en la
+[guía de despliegue](./DEPLOY-GUIDE.md).
 
 ### 3. Configurar autenticación en Supabase
 

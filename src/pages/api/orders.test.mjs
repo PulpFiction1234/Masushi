@@ -55,15 +55,11 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
         return legacyCount + 3;
       },
     },
-    '@/utils/sendWhatsapp': {
-      sendWhatsAppMessage: async (...args) => { calls.whatsapp.push(args); return { ok: true }; },
-      sendWhatsAppTemplate: async (...args) => { calls.whatsapp.push(args); return { ok: true }; },
-    },
-    '@/utils/notifyLocalNewOrder': {
+    '@/server/localOrderWhatsApp': {
       notifyLocalNewOrder: async (payload) => {
         calls.local.push(payload);
         if (localFails) throw new Error('WhatsApp failed');
-        return { target: 'local', result: { ok: !localRejected, status: localRejected ? 400 : 200 } };
+        return { ok: !localRejected, status: localRejected ? 400 : 200 };
       },
     },
     '@/utils/sendEmail': async () => {},
@@ -95,7 +91,7 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
     if (!(name in stubs)) throw new Error(`Unexpected dependency: ${name}`);
     return stubs[name];
   };
-  const mockProcess = { env: { WHATSAPP_API_URL: 'mock', WHATSAPP_TOKEN: 'mock', INTERNAL_WHATSAPP_NUMBER: '56900000000' } };
+  const mockProcess = { env: {} };
   new Function('require', 'exports', 'process', 'console', compiled)(mockedRequire, exports, mockProcess, {
     ...console,
     error: (...args) => { calls.errors.push(args); },
@@ -274,26 +270,8 @@ test('customer order count includes only that user and their preserved history',
   await assert.rejects(exports.getCustomerOrderCount('customer-1', 2), /Invalid customer order count/);
 });
 
-test('paid WhatsApp test endpoints are unavailable outside development', async () => {
+test('legacy paid WhatsApp test endpoints are removed', () => {
   for (const name of ['line-width', 'send-whatsapp', 'trigger-order-notification']) {
-    const source = fs.readFileSync(new URL(`./test/${name}.ts`, import.meta.url), 'utf8');
-    const compiled = ts.transpileModule(source, {
-      compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-    }).outputText;
-    let sends = 0;
-    const mockedRequire = () => ({
-      sendWhatsAppMessage: async () => { sends++; },
-      sendWhatsAppTemplate: async () => { sends++; },
-    });
-    const exports = {};
-    new Function('require', 'exports', 'process', compiled)(mockedRequire, exports, { env: { NODE_ENV: 'production' } });
-    const res = {
-      statusCode: 0,
-      status(code) { this.statusCode = code; return this; },
-      json(body) { this.body = body; return this; },
-    };
-    await exports.default({ method: 'POST', body: { phone: '56900000000', text: 'test' } }, res);
-    assert.equal(res.statusCode, 404, name);
-    assert.equal(sends, 0, name);
+    assert.equal(fs.existsSync(new URL(`./test/${name}.ts`, import.meta.url)), false, name);
   }
 });

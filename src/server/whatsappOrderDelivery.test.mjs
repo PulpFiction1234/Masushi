@@ -73,7 +73,7 @@ test('propagates persistence failures and rejects malformed correlated status', 
   await assert.rejects(() => state.saveOrderSendResult(123, { status: 'rejected' }), /DB unavailable/);
 });
 
-test('logs redacted Meta failure details only when explicitly enabled', async () => {
+test('never logs private provider failure details', async () => {
   const status = {
     biz_opaque_callback_data: 'local-order:123', id: 'wamid.example', status: 'failed',
     timestamp: '1700000000', recipient_id: 'private recipient',
@@ -82,53 +82,8 @@ test('logs redacted Meta failure details only when explicitly enabled', async ()
     } }],
   };
   const body = { entry: [{ changes: [{ value: { statuses: [status, status] } }] }] };
-  const disabled = setup();
-  await disabled.saveOrderStatusEvents(body);
-  assert.equal(disabled.logs.length, 0);
-
   const enabled = setup({ WHATSAPP_ERROR_DETAILS_LOGGING: 'true' });
   await enabled.saveOrderStatusEvents(body);
-  assert.equal(enabled.logs.length, 1);
-  const text = JSON.stringify(enabled.logs);
-  assert.match(text, /131000/);
-  assert.match(text, /Unable to send/);
-  assert.doesNotMatch(text, /1234 5678|user@example\.com|abc123|private recipient/);
+  assert.equal(enabled.logs.length, 0);
   assert.equal(enabled.writes[0].rows[0].error_codes[0], 131000);
-});
-
-test('order template includes a correlation marker without changing its recipient', async () => {
-  const state = setup();
-  const compile = (url) => ts.transpileModule(fs.readFileSync(url, 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, esModuleInterop: true },
-  }).outputText;
-  const recipientExports = {};
-  new Function('exports', compile(new URL('../utils/whatsappRecipient.ts', import.meta.url)))(recipientExports);
-  const sent = [];
-  const senderExports = {};
-  new Function('require', 'exports', 'process', 'fetch',
-    compile(new URL('../utils/sendWhatsapp.ts', import.meta.url)))((name) => {
-    if (name !== './whatsappRecipient') throw new Error(`Unexpected dependency: ${name}`);
-    return recipientExports;
-  }, senderExports, { env: { WHATSAPP_API_URL: 'https://example.invalid', WHATSAPP_TOKEN: 'test' } },
-  async (_url, options) => {
-    sent.push(JSON.parse(options.body));
-    return { ok: true, status: 200, text: async () => '{}' };
-  });
-  const notifyExports = {};
-  new Function('require', 'exports', 'process',
-    compile(new URL('../utils/notifyLocalNewOrder.ts', import.meta.url)))((name) => {
-    if (name === '@/utils/sendWhatsapp') return senderExports;
-    if (name === '@/server/whatsappOrderDelivery') return state;
-    throw new Error(`Unexpected dependency: ${name}`);
-  }, notifyExports, { env: { LOCAL_WHATSAPP_NUMBER: '56912345678' } });
-
-  await notifyExports.notifyLocalNewOrder({
-    orderId: 123, customerName: 'Cliente', customerPhone: '', address: '',
-    detail: 'Pedido', totalLabel: '$1000',
-  });
-  assert.equal(sent.length, 1);
-  assert.equal(sent[0].to, '56912345678');
-  assert.equal(sent[0].recipient_type, 'individual');
-  assert.equal(sent[0].biz_opaque_callback_data, 'local-order:123');
-  assert.equal(sent[0].template.components[0].parameters.length, 8);
 });

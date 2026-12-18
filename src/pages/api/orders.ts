@@ -1,6 +1,6 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { createPagesServerClient } from '@supabase/auth-helpers-nextjs';
-import { notifyLocalNewOrder } from '@/utils/notifyLocalNewOrder';
+import { notifyLocalNewOrder } from '@/server/localOrderWhatsApp';
 import { saveOrderSendResult } from '@/server/whatsappOrderDelivery';
 import sendEmail from '@/utils/sendEmail';
 import { sendOrderConfirmation } from '@/server/emails/orderConfirmation';
@@ -396,7 +396,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     // Build template variables and send notifications to the local.
-    const whatsappResults: Array<{ target: string; type: 'template-local'; result: unknown } | { warning: string }> = [];
+    const whatsappResults: Array<{ status: 'accepted' | 'failed' } | { warning: string }> = [];
     try {
       const phoneNormalized = normalizePhone(customerPhoneRaw);
 
@@ -758,10 +758,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         customer?.note
       );
 
-      // Debug: verificar observaciones
-      console.log('[DEBUG orders.ts] observationsText:', observationsText);
-      console.log('[DEBUG orders.ts] req.body.observaciones:', req.body?.observaciones);
-
       const localNotify = await notifyLocalNewOrder({
         orderId: data.id,
         customerName: `*${customerName}*`, // Nombre en negrita
@@ -774,30 +770,23 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       });
 
       try {
-        await saveOrderSendResult(data.id, 'skipped' in localNotify
-          ? { status: 'skipped' }
-          : {
-              status: localNotify.result.ok ? 'accepted' : 'rejected',
-              httpStatus: localNotify.result.status,
-              body: localNotify.result.body,
-            });
+        await saveOrderSendResult(data.id, {
+          status: localNotify.ok ? 'accepted' : 'rejected',
+          httpStatus: localNotify.status,
+          body: localNotify.body,
+        });
       } catch (error) {
         console.error('[orders] Failed to save local WhatsApp delivery diagnostics', error);
         whatsappResults.push({ warning: 'Could not save WhatsApp delivery diagnostics' });
       }
 
-      if ('skipped' in localNotify) {
-        console.error('[orders] Local WhatsApp notification skipped:', localNotify.reason);
-        whatsappResults.push({ warning: `Local WhatsApp skipped: ${localNotify.reason}` });
-      } else {
-        if (!localNotify.result.ok) {
-          console.error('[orders] Local WhatsApp notification failed for order', data.id, localNotify.result.status);
-        }
-        whatsappResults.push({ target: localNotify.target, type: 'template-local', result: localNotify.result });
+      if (!localNotify.ok) {
+        console.error('[orders] Local WhatsApp notification failed for order', data.id, localNotify.status);
       }
+      whatsappResults.push({ status: localNotify.ok ? 'accepted' : 'failed' });
     } catch (e) {
       console.error('Error sending WhatsApp notifications', e);
-      whatsappResults.push({ warning: `Error sending WhatsApp notifications: ${e instanceof Error ? e.message : String(e)}` });
+      whatsappResults.push({ warning: 'Could not send local WhatsApp notification' });
       try {
         await saveOrderSendResult(data.id, { status: 'exception' });
       } catch (error) {

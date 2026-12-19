@@ -40,3 +40,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Local order app credentials and Android build settings
+local-mobile/android/app/google-services.json
+local-mobile/android/local.properties
+local-mobile/android/app/*.jks
+local-mobile/android/app/*.keystore

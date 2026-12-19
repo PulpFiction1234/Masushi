@@ -9,11 +9,11 @@ module.exports = {
   siteUrl: SITE,
   generateRobotsTxt: true,         // 👈 lo genera automáticamente
   generateIndexSitemap: false,
-  exclude: ['/admin', '/login', '/checkout', '/api/*', '/api/admin/*', '/api/debug/*'],
+  exclude: ['/admin', '/admin/pedidos-local', '/acceso-local', '/login', '/checkout', '/api/*', '/api/admin/*', '/api/debug/*'],
   robotsTxtOptions: {
     policies: [
       { userAgent: '*', allow: '/' },
-      { userAgent: '*', disallow: ['/admin', '/login', '/checkout', '/api/'] },
+      { userAgent: '*', disallow: ['/admin', '/acceso-local', '/login', '/checkout', '/api/'] },
     ],
   },
   alternateRefs: [

@@ -73,6 +73,16 @@ export default function App({ Component, pageProps }: AppProps) {
     };
   }, []);
 
+  if (router.pathname === "/acceso-local" || router.pathname === "/admin/pedidos-local") {
+    return (
+      <SessionContextProvider supabaseClient={supabaseClient} initialSession={pageProps.initialSession}>
+        <div className={`${inclusiveSans.className} ${inclusiveSans.variable}`}>
+          <Component {...pageProps} />
+        </div>
+      </SessionContextProvider>
+    );
+  }
+
   return (
     <SessionContextProvider supabaseClient={supabaseClient} initialSession={pageProps.initialSession}>
       <UserProvider>

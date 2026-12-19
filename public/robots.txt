@@ -5,6 +5,7 @@ Allow: /
 # *
 User-agent: *
 Disallow: /admin
+Disallow: /acceso-local
 Disallow: /login
 Disallow: /checkout
 Disallow: /api/

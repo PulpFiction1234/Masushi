@@ -50,6 +50,8 @@ test('requires a verified user before accessing admin routes', async () => {
   const page = await state.middleware(state.request('/admin'));
   assert.equal(page.status, 307);
   assert.equal(new URL(page.url).pathname, '/login');
+  const localPage = await state.middleware(state.request('/admin/pedidos-local'));
+  assert.equal(new URL(localPage.url).pathname, '/acceso-local');
   assert.equal(state.calls.length, 0);
 });
 

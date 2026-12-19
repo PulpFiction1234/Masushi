@@ -1,6 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { createPagesServerClient } from '@supabase/auth-helpers-nextjs';
 import { notifyLocalNewOrder } from '@/server/localOrderWhatsApp';
+import { localOrderExtrasAndObservations } from '@/server/localOrderDetails';
+import { notifyLocalOrderDevices } from '@/server/localOrderPush';
 import { saveOrderSendResult } from '@/server/whatsappOrderDelivery';
 import sendEmail from '@/utils/sendEmail';
 import { sendOrderConfirmation } from '@/server/emails/orderConfirmation';
@@ -347,6 +349,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!customerName && typeof customer?.name === 'string') customerName = customer.name.trim();
     if (!customerPhoneRaw && typeof customer?.phone === 'string') customerPhoneRaw = customer.phone.trim();
 
+    const { extras: extrasText, observations: observationsText } = localOrderExtrasAndObservations(req.body);
+    const phoneNormalized = normalizePhone(customerPhoneRaw);
     const { data, error } = await supabase
       .from('orders')
       .insert({
@@ -356,6 +360,21 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         total: finalTotal,
         delivery_type: deliveryTypeValue,
         address: address || null,
+        local_notification_data: {
+          customerName,
+          customerPhone: phoneNormalized || customerPhoneRaw,
+          paymentMethod: typeof payment_method === 'string' ? payment_method : null,
+          payWith: typeof pagar_con === 'number' || typeof pagar_con === 'string' ? pagar_con : null,
+          extras: extrasText,
+          observations: observationsText,
+          discountAmount,
+          discountLabel,
+          giftCard: appliedGiftCard ? {
+            code: appliedGiftCard.code,
+            amountUsed: appliedGiftCard.amountUsed,
+            remainingAfter: appliedGiftCard.remainingAfter,
+          } : null,
+        },
       })
       .select()
       .single();
@@ -372,6 +391,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       }
       return res.status(500).json({ error: error.message });
     }
+
+    const pushNotification = notifyLocalOrderDevices().catch(pushError => {
+      console.error('[orders] Failed to send local order notifications',
+        pushError instanceof Error ? pushError.name : 'Unknown error');
+    });
 
     const mode: 'delivery' | 'retiro' = delivery_type === 'delivery' ? 'delivery' : 'retiro';
     const pickupLabel = process.env.STORE_PICKUP_LABEL || 'Retiro en local Masushi';
@@ -398,17 +422,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     // Build template variables and send notifications to the local.
     const whatsappResults: Array<{ status: 'accepted' | 'failed' } | { warning: string }> = [];
     try {
-      const phoneNormalized = normalizePhone(customerPhoneRaw);
-
-      const pickFirstString = (...values: unknown[]) => {
-        for (const value of values) {
-          if (typeof value === 'string' && value.trim()) {
-            return value;
-          }
-        }
-        return '';
-      };
-
       const detalle = Array.isArray(items)
         ? items.map((it: unknown) => {
             const item = it as { nombre?: unknown; codigo?: unknown; cantidad?: unknown; valor?: unknown };
@@ -702,62 +715,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
       const localDetailText = detailSections.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 
-      let extrasText = '';
-      // Priorizar el formato detallado si está disponible
-      if (req.body?.extrasDetalle) {
-        const det = req.body.extrasDetalle;
-        const lines: string[] = [];
-        
-        // Salsas
-        if (det.soya > 0 || det.teriyaki > 0) {
-          if (det.soya > 0) lines.push(`Soya: ${det.soya}`);
-          if (det.teriyaki > 0) lines.push(`Teriyaki: ${det.teriyaki}`);
-        } else {
-          lines.push('Sin Soya/Teriyaki');
-        }
-        
-        // Jengibre/Wasabi (máximo 1 de cada uno gratis)
-        if (det.jengibreGratis > 0 || det.wasabiGratis > 0) {
-          if (det.jengibreGratis > 0) lines.push(`Jengibre: Sí`);
-          if (det.wasabiGratis > 0) lines.push(`Wasabi: Sí`);
-        } else {
-          lines.push('Jengibre: No | Wasabi: No');
-        }
-        
-        // Palitos
-        if (det.palitosGratis > 0) lines.push(`Palitos: ${det.palitosGratis}`);
-        if (det.palitosExtra > 0) lines.push(`Palitos extra: ${det.palitosExtra}`);
-        if (det.ayudaPalitos > 0) lines.push(`Ayuda palitos: ${det.ayudaPalitos}`);
-        
-        extrasText = lines.join(' | ');
-      } else if (typeof req.body?.extras === 'string') {
-        extrasText = req.body.extras;
-      } else if (Array.isArray(req.body?.extras)) {
-        extrasText = req.body.extras
-          .map((entry: unknown) =>
-            typeof entry === 'string' || typeof entry === 'number' || typeof entry === 'boolean' ? String(entry) : ''
-          )
-          .filter(Boolean)
-          .join('\n');
-      } else if (typeof req.body?.extrasText === 'string') {
-        extrasText = req.body.extrasText;
-      } else if (typeof req.body?.extra_text === 'string') {
-        extrasText = req.body.extra_text;
-      }
-
-      const observationsText = pickFirstString(
-        req.body?.observaciones,
-        req.body?.observations,
-        req.body?.observation,
-        req.body?.notes,
-        req.body?.note,
-        customer?.observacion,
-        customer?.observations,
-        customer?.observation,
-        customer?.notes,
-        customer?.note
-      );
-
       const localNotify = await notifyLocalNewOrder({
         orderId: data.id,
         customerName: `*${customerName}*`, // Nombre en negrita
@@ -947,6 +904,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       console.error('Error checking monthly orders:', e);
     }
 
+    await pushNotification;
     return res.status(200).json({ order: data, whatsapp: whatsappResults, email: { status: emailStatus } });
   }
 

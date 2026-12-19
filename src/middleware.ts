@@ -12,7 +12,7 @@ export async function middleware(req: NextRequest) {
     }
 
     const redirectUrl = req.nextUrl.clone();
-    redirectUrl.pathname = "/login";
+    redirectUrl.pathname = req.nextUrl.pathname === "/admin/pedidos-local" ? "/acceso-local" : "/login";
     redirectUrl.search = "";
     return NextResponse.redirect(redirectUrl);
   }

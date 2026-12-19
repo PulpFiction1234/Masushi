@@ -9,8 +9,14 @@ const nameCode = ts.transpileModule(fs.readFileSync(new URL('../../utils/name.ts
 }).outputText;
 new Function('exports', nameCode)(nameHelpers);
 
-function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false, diagnosticsFail = false, customerProfile = { full_name: 'Ana', phone: '56912345678' }, customerProfileError = null } = {}) {
-  const calls = { email: [], whatsapp: [], local: [], errors: [], count: [], diagnostics: [], inserts: [] };
+const detailHelpers = {};
+const detailCode = ts.transpileModule(fs.readFileSync(new URL('../../server/localOrderDetails.ts', import.meta.url), 'utf8'), {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2019 },
+}).outputText;
+new Function('exports', detailCode)(detailHelpers);
+
+function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false, diagnosticsFail = false, pushFails = false, pushWait = null, customerProfile = { full_name: 'Ana', phone: '56912345678' }, customerProfileError = null } = {}) {
+  const calls = { email: [], whatsapp: [], local: [], push: [], errors: [], count: [], diagnostics: [], inserts: [] };
   const order = { id: 123, user_id: 'user-id', total: 12000 };
   const query = {
     select() { return this; },
@@ -60,6 +66,14 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
         calls.local.push(payload);
         if (localFails) throw new Error('WhatsApp failed');
         return { ok: !localRejected, status: localRejected ? 400 : 200 };
+      },
+    },
+    '@/server/localOrderDetails': detailHelpers,
+    '@/server/localOrderPush': {
+      notifyLocalOrderDevices: async () => {
+        calls.push.push(true);
+        if (pushFails) throw new Error('Push unavailable');
+        if (pushWait) await pushWait;
       },
     },
     '@/utils/sendEmail': async () => {},
@@ -128,6 +142,7 @@ test('new order sends customer email and local WhatsApp, not customer WhatsApp',
   assert.deepEqual(state.calls.count, [{ userId: 'user-id', legacyCount: 2 }]);
   assert.equal('estimatedTime' in state.calls.email[0].payload, false);
   assert.equal(state.calls.local.length, 1);
+  assert.equal(state.calls.push.length, 1);
   assert.equal(state.calls.local[0].orderId, 123);
   assert.equal(state.calls.local[0].customerPhone, '56912345678');
   assert.equal(state.calls.whatsapp.length, 0);
@@ -205,9 +220,36 @@ test('duplicate order does not resend either notification', async () => {
   assert.equal(state.res.statusCode, 200);
   assert.equal(state.res.body.duplicate, true);
   assert.equal(state.calls.local.length, 0);
+  assert.equal(state.calls.push.length, 0);
   assert.equal(state.calls.email.length, 0);
   assert.equal(state.calls.whatsapp.length, 0);
   assert.equal(state.calls.inserts.length, 0);
+});
+
+test('push failure does not prevent the order or other notifications', async () => {
+  const state = setup({ pushFails: true });
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal(state.calls.local.length, 1);
+  assert.equal(state.calls.email.length, 1);
+  assert.ok(state.calls.errors.some(([message]) => message.includes('Failed to send local order notifications')));
+});
+
+test('slow push does not delay the other order notifications', async () => {
+  let release;
+  const pushWait = new Promise(resolve => { release = resolve; });
+  const state = setup({ pushWait });
+  const request = state.handler(state.req, state.res);
+  try {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(state.calls.local.length, 1);
+    assert.equal(state.calls.email.length, 1);
+    assert.equal(state.res.statusCode, 0);
+  } finally {
+    release();
+    await request;
+  }
+  assert.equal(state.res.statusCode, 200);
 });
 
 test('new orders do not write admin alert details', async () => {
@@ -215,6 +257,25 @@ test('new orders do not write admin alert details', async () => {
   await state.handler(state.req, state.res);
   assert.equal(state.res.statusCode, 200);
   assert.equal('admin_order_details' in state.calls.inserts[0], false);
+});
+
+test('stores the details needed by the local app together with the order', async () => {
+  const state = setup();
+  state.req.body.extrasDetalle = { soya: 2, wasabiGratis: 1, palitosGratis: 3 };
+  state.req.body.observaciones = 'Sin cebolla';
+  state.req.body.payment_method = 'efectivo';
+  state.req.body.pagar_con = '20000';
+  await state.handler(state.req, state.res);
+
+  const details = state.calls.inserts[0].local_notification_data;
+  assert.equal(details.customerName, 'Ana');
+  assert.equal(details.customerPhone, '56912345678');
+  assert.equal(details.extras, 'Soya: 2 | Wasabi: Sí | Palitos: 3');
+  assert.equal(details.observations, 'Sin cebolla');
+  assert.equal(details.paymentMethod, 'efectivo');
+  assert.equal(details.payWith, '20000');
+  assert.equal(state.calls.local[0].extras, details.extras);
+  assert.equal(state.calls.local[0].observations, details.observations);
 });
 
 test('uses the profile for the local message when checkout sends empty customer fields', async () => {

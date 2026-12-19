@@ -93,8 +93,8 @@ function OrderCard({ order, marking, onMark }: {
                     <span><strong>{Number.isFinite(quantity) && quantity > 0 ? `${quantity}×` : ''}</strong> {displayText(item?.nombre ?? item?.codigo)}</span>
                     <strong>{Number.isFinite(unitPrice) && Number.isFinite(quantity) ? price(unitPrice * quantity) : '—'}</strong>
                   </div>
-                  {typeof item?.codigo === 'string' && <p className="text-xs text-neutral-400">Código: {item.codigo}</p>}
-                  {typeof option?.label === 'string' && option.label.trim() && <p className="mt-1 text-xs text-neutral-300">{option.label}</p>}
+                  {typeof item?.codigo === 'string' && <p className="text-sm text-neutral-400">Código: {item.codigo}</p>}
+                  {typeof option?.label === 'string' && option.label.trim() && <p className="mt-1 text-sm text-neutral-300">{option.label}</p>}
                 </li>
               );
             })}

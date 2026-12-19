@@ -57,7 +57,7 @@ export async function notifyLocalNewOrder(payload: LocalOrderPayload): Promise<S
     body: JSON.stringify({
       messaging_product: 'whatsapp',
       recipient_type: 'individual',
-      to: recipient,
+      to: `+${recipient}`,
       type: 'template',
       biz_opaque_callback_data: `local-order:${payload.orderId}`,
       template: { name: template, language: { code: language }, components: [{ type: 'body', parameters }] },

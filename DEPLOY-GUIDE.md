@@ -23,7 +23,8 @@ Configúralas una por una en **Production**, sin espacios ni saltos de línea:
 2. `WHATSAPP_ACCESS_TOKEN`: token de acceso del usuario de sistema autorizado
    para enviar mensajes con la aplicación y número correspondientes.
 3. `WHATSAPP_LOCAL_NUMBER`: teléfono del local con código de país, solo
-   dígitos, sin `+`. Debe ser el destinatario, no el número emisor.
+   dígitos, sin `+`. Debe ser el destinatario, no el número emisor. La
+   aplicación añade `+` automáticamente al enviar el número a Meta.
 4. `WHATSAPP_LOCAL_TEMPLATE`: nombre exacto de la plantilla aprobada para el
    local; la plantilla actual es `nuevo_pedido_local`.
 5. `WHATSAPP_LOCAL_LANGUAGE`: idioma exacto de esa plantilla, actualmente

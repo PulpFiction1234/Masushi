@@ -33,7 +33,7 @@ test('sends one approved template only to the configured local number', async ()
   assert.equal(result.ok, true);
   assert.equal(state.calls.length, 1);
   assert.equal(state.calls[0].url, 'https://graph.facebook.com/v27.0/12345/messages');
-  assert.equal(state.calls[0].body.to, config.WHATSAPP_LOCAL_NUMBER);
+  assert.equal(state.calls[0].body.to, `+${config.WHATSAPP_LOCAL_NUMBER}`);
   assert.equal(state.calls[0].body.biz_opaque_callback_data, 'local-order:123');
   assert.equal(state.calls[0].body.template.name, config.WHATSAPP_LOCAL_TEMPLATE);
   assert.equal(state.calls[0].body.template.language.code, 'es_CL');
@@ -45,6 +45,7 @@ test('rejects invalid configuration before making a request', async () => {
   for (const env of [
     { ...config, WHATSAPP_ACCESS_TOKEN: 'token\n' },
     { ...config, WHATSAPP_LOCAL_NUMBER: '+56912345678' },
+    { ...config, WHATSAPP_LOCAL_NUMBER: '056912345678' },
     { ...config, WHATSAPP_PHONE_NUMBER_ID: '../bad' },
   ]) {
     const state = setup(env);

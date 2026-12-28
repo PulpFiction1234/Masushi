@@ -1,5 +1,5 @@
 ﻿"use client";
-import React, { useMemo, useReducer, useEffect, useState, useCallback } from "react";
+import React, { useMemo, useReducer, useEffect, useState, useCallback, useRef } from "react";
 import { FaBirthdayCake, FaCheckCircle, FaSpinner, FaTrashAlt, FaGift, FaWhatsapp } from "react-icons/fa";
 import dynamic from "next/dynamic";
 import useSWR from "swr";
@@ -95,6 +95,7 @@ import {
 import SummaryPanel from "@/components/checkout/SummaryPanel";
 import PaymentSelector from "@/components/checkout/PaymentSelector";
 import { REPEAT_ORDER_META_KEY, type RepeatOrderMeta } from "@/utils/repeatOrder";
+import { clearPendingOrder, preparePendingOrder } from "@/utils/pendingOrder";
 
 // Catálogo
 import { productos } from "@/data/productos";
@@ -115,7 +116,9 @@ const salsasGratisPorUnidad = (it: CartItemLike): number => {
 
 export default function Checkout() {
   const isChristmas = useChristmasSeason();
-  const { cart } = useCart();
+  const { cart, removeFromCart } = useCart();
+  const latestCart = useRef(cart);
+  latestCart.current = cart;
   const user = useUser();
   const [state, dispatch] = useReducer(checkoutReducer, initialCheckoutState);
   const [salsasValidas, setSalsasValidas] = React.useState(false);
@@ -425,6 +428,7 @@ export default function Checkout() {
     salsasValidas; // ✅ Agregar validación de salsas
 
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [showOrderModal, setShowOrderModal] = useState(false);
   const [lastOrderId, setLastOrderId] = useState<number | null>(null);
   const [orderEmailStatus, setOrderEmailStatus] = useState<"sent" | "failed" | "unknown">("unknown");
@@ -665,15 +669,17 @@ export default function Checkout() {
     abierto === true &&
     !loadingStatus &&
     !submitting &&
+    !showOrderModal &&
+    includedCart.length > 0 &&
     !deliveryScheduleBlocked &&
     !deliveryMinTotalBlocked;
 
   const handleSubmit = async (e?: React.FormEvent | React.MouseEvent) => {
-    if (e && typeof (e as any).preventDefault === "function") (e as any).preventDefault();
+    e?.preventDefault();
 
-    if (submitting) return;
+    if (submittingRef.current) return;
 
-    if (cartTyped.length === 0) {
+    if (includedCart.length === 0) {
       alert("Tu carrito está vacío");
       return;
     }
@@ -693,7 +699,9 @@ export default function Checkout() {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
+    let orderCompleted = false;
 
     try {
       const statusResp = await fetch(`/api/status?t=${Date.now()}`, { cache: "no-store" });
@@ -792,69 +800,85 @@ export default function Checkout() {
           };
         });
 
-      const idempotencyStorageKey = `masushi.pendingOrder.${user?.id ?? "anonymous"}`;
-      const savedIdempotencyKey = window.sessionStorage.getItem(idempotencyStorageKey);
-      const idempotencyKey = savedIdempotencyKey && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(savedIdempotencyKey)
-        ? savedIdempotencyKey
-        : window.crypto.randomUUID();
-      window.sessionStorage.setItem(idempotencyStorageKey, idempotencyKey);
-
+      const orderPayload = {
+        items: orderItems,
+        total: totalFinal,
+        delivery_type: deliveryType,
+        address: deliveryType === "delivery" ? shortAddress : null,
+        payment_method: deliveryType === "delivery" ? paymentMethod : null,
+        pagar_con: deliveryType === "delivery" && paymentMethod === "efectivo" && pagarCon ? pagarCon : null,
+        customer: {
+          name: `${name} ${lastName}`,
+          phone,
+        },
+        ...(couponCodeToSend ? { coupon_code: couponCodeToSend } : {}),
+        ...(giftCard ? { gift_card_code: giftCard.code } : {}),
+        extras: bloqueSalsasPalitos.trim(),
+        extrasDetalle: {
+          soya: nSoya,
+          teriyaki: nTeri,
+          jengibreGratis: nJenGratis,
+          wasabiGratis: nWasGratis,
+          palitosGratis: nPalitosGratis,
+          palitosExtra: nPalitosExtra,
+          ayudaPalitos: nAyudaPalitos,
+        },
+        observaciones: observacion && observacion.trim() ? observacion.trim() : null,
+      };
+      const idempotencyStorageKey = `masushi.pendingOrder.${user.id}`;
+      const digest = await window.crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(orderPayload)));
+      const fingerprint = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      let attempt: { key: string; isRetry: boolean };
+      try {
+        attempt = preparePendingOrder(window.sessionStorage, idempotencyStorageKey, fingerprint, () => window.crypto.randomUUID());
+      } catch (error) {
+        console.error("No se pudo preparar el pedido:", error);
+        alert(error instanceof Error ? error.message : "No se pudo preparar el pedido. Intenta de nuevo.");
+        return;
+      }
+      const idempotencyKey = attempt.key;
+      const submittedCart = cart.filter((item) => includedMap[`${item.id}:${item.opcion?.id ?? "base"}`] !== false);
       const resp = await fetch("/api/orders", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          idempotency_key: idempotencyKey,
-          items: orderItems,
-          total: totalFinal,
-          delivery_type: deliveryType,
-          address: deliveryType === "delivery" ? shortAddress : null,
-          payment_method: deliveryType === "delivery" ? paymentMethod : null,
-          pagar_con: deliveryType === "delivery" && paymentMethod === "efectivo" && pagarCon ? pagarCon : null,
-          customer: {
-            name: `${name} ${lastName}`,
-            phone,
-          },
-          ...(couponCodeToSend ? { coupon_code: couponCodeToSend } : {}),
-            ...(giftCard ? { gift_card_code: giftCard.code } : {}),
-          // Agregar extras
-          extras: bloqueSalsasPalitos.trim(),
-          // Incluir también los valores individuales para formateo personalizado
-          extrasDetalle: {
-            soya: nSoya,
-            teriyaki: nTeri,
-            jengibreGratis: nJenGratis,
-            wasabiGratis: nWasGratis,
-            palitosGratis: nPalitosGratis,
-            palitosExtra: nPalitosExtra,
-            ayudaPalitos: nAyudaPalitos,
-          },
-          // Agregar observaciones
-          observaciones: observacion && observacion.trim() ? observacion.trim() : null,
-        }),
+        body: JSON.stringify({ ...orderPayload, idempotency_key: idempotencyKey }),
       });
 
       const json = await resp.json().catch(() => null);
       if (!resp.ok) {
         console.error("Error saving order:", json);
+        if (resp.status === 400 && !attempt.isRetry) {
+          clearPendingOrder(window.sessionStorage, idempotencyStorageKey, idempotencyKey);
+        }
         const serverMsg = typeof json?.error === "string" ? json.error : null;
         alert(serverMsg ?? "No se pudo guardar el pedido. Intenta de nuevo.");
         return;
       }
 
-      if (window.sessionStorage.getItem(idempotencyStorageKey) === idempotencyKey) {
-        window.sessionStorage.removeItem(idempotencyStorageKey);
+      const oid = json?.order?.id;
+      if (!oid) throw new Error("La respuesta no contiene el número de pedido.");
+
+      for (const item of submittedCart) {
+        const current = latestCart.current.find((entry) => entry.cartKey === item.cartKey);
+        if (current && JSON.stringify(current) === JSON.stringify(item)) removeFromCart(item.cartKey);
       }
 
-      const oid = json?.order?.id ?? null;
-      if (oid) setLastOrderId(oid as number);
+      setLastOrderId(oid as number);
       setOrderEmailStatus(json?.email?.status === "sent" ? "sent" : json?.email?.status === "failed" ? "failed" : "unknown");
+      orderCompleted = true;
       setShowOrderModal(true);
       fetchBirthdayEligibility();
-      // Optionally clear cart here if you want: (not doing automatically)
+      try {
+        clearPendingOrder(window.sessionStorage, idempotencyStorageKey, idempotencyKey);
+      } catch (error) {
+        console.error("No se pudo limpiar el pedido pendiente:", error);
+        alert("Tu pedido fue recibido, pero no pudimos limpiar el intento guardado. Si tienes problemas para hacer otro pedido, contacta al local.");
+      }
     } catch (error) {
       console.error("Error procesando pedido:", error);
-      alert("No se pudo procesar el pedido. Intenta de nuevo.");
+      alert("No pudimos confirmar el pedido. Revisa tus pedidos o contacta al local; si vuelves a intentarlo, no cambies sus datos.");
     } finally {
+      if (!orderCompleted) submittingRef.current = false;
       setSubmitting(false);
     }
   };
@@ -1291,7 +1315,9 @@ export default function Checkout() {
                       disabled={!canSubmit}
                       className={`w-full rounded-full px-6 py-3 font-medium text-white bg-[#D1933E] hover:bg-[#b87a32] shadow-lg disabled:opacity-60 disabled:cursor-not-allowed`}
                     >
-                      {abierto === false
+                      {submitting
+                        ? "Enviando pedido…"
+                        : abierto === false
                         ? statusData?.nextOpen
                           ? `Cerrado • abrimos ${statusData.nextOpen.human}`
                           : "Cerrado"
@@ -1349,7 +1375,10 @@ export default function Checkout() {
 
             <div className="flex justify-center">
               <button 
-                onClick={() => setShowOrderModal(false)} 
+                onClick={() => {
+                  submittingRef.current = false;
+                  setShowOrderModal(false);
+                }}
                 className="px-6 py-3 rounded-full font-medium text-white bg-[#D1933E] hover:bg-[#b87a32] shadow-lg transition-colors"
               >
                 Entendido

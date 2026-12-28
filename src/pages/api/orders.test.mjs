@@ -15,17 +15,20 @@ const detailCode = ts.transpileModule(fs.readFileSync(new URL('../../server/loca
 }).outputText;
 new Function('exports', detailCode)(detailHelpers);
 
-function setup({ duplicate = false, emailFails = false, localFails = false, localRejected = false, authFails = false, countFails = false, profileCountFails = false, diagnosticsFail = false, pushFails = false, pushWait = null, customerProfile = { full_name: 'Ana', phone: '56912345678' }, customerProfileError = null } = {}) {
+function setup({ duplicate = false, insertConflict = false, emailFails = false, authFails = false, countFails = false, profileCountFails = false, pushFails = false, pushWait = null, customerProfile = { full_name: 'Ana', phone: '56912345678' }, customerProfileError = null } = {}) {
   const calls = { email: [], whatsapp: [], local: [], push: [], errors: [], count: [], diagnostics: [], inserts: [] };
   const order = { id: 123, user_id: 'user-id', total: 12000 };
+  let lookups = 0;
   const query = {
     select() { return this; },
     eq() { return this; },
     gte() { return this; },
     lt() { return this; },
     insert(value) { calls.inserts.push(value); return this; },
-    maybeSingle: async () => ({ data: duplicate ? order : null, error: null }),
-    single: async () => ({ data: order, error: null }),
+    maybeSingle: async () => ({ data: duplicate || (insertConflict && ++lookups > 1) ? order : null, error: null }),
+    single: async () => insertConflict
+      ? { data: null, error: { code: '23505', message: 'duplicate key' } }
+      : { data: order, error: null },
     then(resolve, reject) { return Promise.resolve({ data: [], count: 1, error: null }).then(resolve, reject); },
   };
   const supabase = {
@@ -51,7 +54,6 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
     '@/server/whatsappOrderDelivery': {
       saveOrderSendResult: async (...args) => {
         calls.diagnostics.push(args);
-        if (diagnosticsFail) throw new Error('Database unavailable');
       },
     },
     '@/server/customerOrderCount': {
@@ -64,8 +66,7 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
     '@/server/localOrderWhatsApp': {
       notifyLocalNewOrder: async (payload) => {
         calls.local.push(payload);
-        if (localFails) throw new Error('WhatsApp failed');
-        return { ok: !localRejected, status: localRejected ? 400 : 200 };
+        return { ok: true, status: 200 };
       },
     },
     '@/server/localOrderDetails': detailHelpers,
@@ -130,7 +131,7 @@ function setup({ duplicate = false, emailFails = false, localFails = false, loca
   return { calls, handler: exports.default, req, res };
 }
 
-test('new order sends customer email and local WhatsApp, not customer WhatsApp', async () => {
+test('new order sends customer email and local app push without WhatsApp', async () => {
   const state = setup();
   await state.handler(state.req, state.res);
   assert.equal(state.res.statusCode, 200);
@@ -141,12 +142,11 @@ test('new order sends customer email and local WhatsApp, not customer WhatsApp',
   assert.equal('orderId' in state.calls.email[0].payload, false);
   assert.deepEqual(state.calls.count, [{ userId: 'user-id', legacyCount: 2 }]);
   assert.equal('estimatedTime' in state.calls.email[0].payload, false);
-  assert.equal(state.calls.local.length, 1);
+  assert.equal(state.calls.local.length, 0);
   assert.equal(state.calls.push.length, 1);
-  assert.equal(state.calls.local[0].orderId, 123);
-  assert.equal(state.calls.local[0].customerPhone, '56912345678');
   assert.equal(state.calls.whatsapp.length, 0);
-  assert.equal(state.calls.diagnostics[0][1].status, 'accepted');
+  assert.equal(state.calls.diagnostics.length, 0);
+  assert.deepEqual(state.res.body.whatsapp, []);
 });
 
 test('a count failure sends the confirmation without an incorrect number', async () => {
@@ -157,7 +157,7 @@ test('a count failure sends the confirmation without an incorrect number', async
     assert.equal(state.res.body.email.status, 'sent');
     assert.equal(state.calls.email.length, 1);
     assert.equal(state.calls.email[0].payload.orderCount, null);
-    assert.equal(state.calls.local.length, 1);
+    assert.equal(state.calls.push.length, 1);
     assert.ok(state.calls.errors.some(([message]) => message.includes('Failed to count customer orders')));
   }
 });
@@ -172,46 +172,16 @@ test('unverified sessions cannot create orders or send notifications', async () 
   assert.equal(state.calls.diagnostics.length, 0);
 });
 
-test('diagnostic storage failure does not resend or prevent order confirmation', async () => {
-  const state = setup({ diagnosticsFail: true });
-  await state.handler(state.req, state.res);
-  assert.equal(state.res.statusCode, 200);
-  assert.equal(state.calls.local.length, 1);
-  assert.equal(state.calls.email.length, 1);
-  assert.ok(state.res.body.whatsapp.some((entry) => entry.warning === 'Could not save WhatsApp delivery diagnostics'));
-  assert.ok(state.calls.errors.some(([message]) => message.includes('Failed to save local WhatsApp delivery diagnostics')));
-});
-
 test('email failure leaves the order and local notification intact', async () => {
   const state = setup({ emailFails: true });
   await state.handler(state.req, state.res);
   assert.equal(state.res.statusCode, 200);
   assert.equal(state.res.body.email.status, 'failed');
-  assert.equal(state.calls.local.length, 1);
+  assert.equal(state.calls.local.length, 0);
+  assert.equal(state.calls.push.length, 1);
   assert.equal(state.calls.email.length, 1);
   assert.equal(state.calls.whatsapp.length, 0);
   assert.ok(state.calls.errors.some(([message]) => message.includes('Failed to send customer confirmation')));
-});
-
-test('local WhatsApp failure does not prevent the customer email', async () => {
-  const state = setup({ localFails: true });
-  await state.handler(state.req, state.res);
-  assert.equal(state.res.statusCode, 200);
-  assert.equal(state.res.body.email.status, 'sent');
-  assert.equal(state.calls.local.length, 1);
-  assert.equal(state.calls.email.length, 1);
-  assert.ok(state.calls.errors.some(([message]) => message.includes('Error sending WhatsApp')));
-});
-
-test('a provider rejection is logged and does not prevent the customer email', async () => {
-  const state = setup({ localRejected: true });
-  await state.handler(state.req, state.res);
-  assert.equal(state.res.statusCode, 200);
-  assert.equal(state.res.body.email.status, 'sent');
-  assert.equal(state.calls.local.length, 1);
-  assert.equal(state.calls.email.length, 1);
-  assert.equal(state.calls.whatsapp.length, 0);
-  assert.ok(state.calls.errors.some(([message]) => message.includes('Local WhatsApp notification failed')));
 });
 
 test('duplicate order does not resend either notification', async () => {
@@ -226,11 +196,22 @@ test('duplicate order does not resend either notification', async () => {
   assert.equal(state.calls.inserts.length, 0);
 });
 
+test('a concurrent insert conflict does not repeat the app push or email', async () => {
+  const state = setup({ insertConflict: true });
+  await state.handler(state.req, state.res);
+  assert.equal(state.res.statusCode, 200);
+  assert.equal(state.res.body.duplicate, true);
+  assert.equal(state.res.body.order.id, 123);
+  assert.equal(state.calls.push.length, 0);
+  assert.equal(state.calls.email.length, 0);
+  assert.equal(state.calls.local.length, 0);
+});
+
 test('push failure does not prevent the order or other notifications', async () => {
   const state = setup({ pushFails: true });
   await state.handler(state.req, state.res);
   assert.equal(state.res.statusCode, 200);
-  assert.equal(state.calls.local.length, 1);
+  assert.equal(state.calls.push.length, 1);
   assert.equal(state.calls.email.length, 1);
   assert.ok(state.calls.errors.some(([message]) => message.includes('Failed to send local order notifications')));
 });
@@ -242,7 +223,7 @@ test('slow push does not delay the other order notifications', async () => {
   const request = state.handler(state.req, state.res);
   try {
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(state.calls.local.length, 1);
+    assert.equal(state.calls.push.length, 1);
     assert.equal(state.calls.email.length, 1);
     assert.equal(state.res.statusCode, 0);
   } finally {
@@ -274,17 +255,15 @@ test('stores the details needed by the local app together with the order', async
   assert.equal(details.observations, 'Sin cebolla');
   assert.equal(details.paymentMethod, 'efectivo');
   assert.equal(details.payWith, '20000');
-  assert.equal(state.calls.local[0].extras, details.extras);
-  assert.equal(state.calls.local[0].observations, details.observations);
 });
 
-test('uses the profile for the local message when checkout sends empty customer fields', async () => {
+test('uses the profile for the local app when checkout sends empty customer fields', async () => {
   const state = setup({ customerProfile: { full_name: 'Ana', apellido_paterno: 'Pérez', phone: '56912345678' } });
   state.req.body.customer = { name: ' ', phone: '' };
   await state.handler(state.req, state.res);
   assert.equal(state.res.statusCode, 200);
-  assert.equal(state.calls.local[0].customerName, '*Ana Pérez*');
-  assert.equal(state.calls.local[0].customerPhone, '56912345678');
+  assert.equal(state.calls.inserts[0].local_notification_data.customerName, 'Ana Pérez');
+  assert.equal(state.calls.inserts[0].local_notification_data.customerPhone, '56912345678');
 });
 
 test('uses supplied customer details when the profile cannot be loaded', async () => {
@@ -292,8 +271,8 @@ test('uses supplied customer details when the profile cannot be loaded', async (
   state.req.body.customer = { name: ' Cliente ', phone: ' 12345678 ' };
   await state.handler(state.req, state.res);
   assert.equal(state.res.statusCode, 200);
-  assert.equal(state.calls.local[0].customerName, '*Cliente*');
-  assert.equal(state.calls.local[0].customerPhone, '12345678');
+  assert.equal(state.calls.inserts[0].local_notification_data.customerName, 'Cliente');
+  assert.equal(state.calls.inserts[0].local_notification_data.customerPhone, '12345678');
   assert.ok(state.calls.errors.some(([message]) => message.includes('Failed to load customer profile')));
 });
 

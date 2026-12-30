@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { FiAlertCircle, FiCalendar, FiCheckCircle, FiGift, FiPhone } from "react-icons/fi";
+import { BIRTHDAY_DISCOUNT_PERCENT } from "@/utils/birthday";
 
 interface Cliente {
   id: string;
@@ -12,11 +13,7 @@ interface Cliente {
   created_at: string;
   birthday: string | null;
   birthdayEligible: boolean;
-  orderCount: number;
   isInBirthdayWeek: boolean;
-  meetsMinMonths: boolean;
-  meetsMinOrders: boolean;
-  monthsRegistered: number;
   verification?: {
     verified: boolean;
     confirmed_at: string | null;
@@ -240,7 +237,7 @@ export default function ClientesAdminPanel() {
                             <span className="text-gray-200 font-medium">{formatBirthday(cliente.birthday)}</span>
                             {cliente.birthdayEligible && (
                               <span className="inline-flex items-center gap-1 rounded-full bg-pink-600/80 px-2 py-0.5 text-xs font-semibold text-white">
-                                <FiGift className="h-3 w-3" /> 10%
+                                <FiGift className="h-3 w-3" /> {BIRTHDAY_DISCOUNT_PERCENT}%
                               </span>
                             )}
                           </div>
@@ -248,14 +245,6 @@ export default function ClientesAdminPanel() {
                             <div className="flex items-center gap-1">
                               <span className={`inline-block h-1.5 w-1.5 rounded-full ${cliente.isInBirthdayWeek ? 'bg-[#93C021]' : 'bg-red-500'}`} />
                               <span className="text-gray-400">Semana cumple</span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                              <span className={`inline-block h-1.5 w-1.5 rounded-full ${cliente.meetsMinMonths ? 'bg-[#93C021]' : 'bg-red-500'}`} />
-                              <span className="text-gray-400">+1 mes ({cliente.monthsRegistered}m)</span>
-                            </div>
-                            <div className="flex items-center gap-1">
-                              <span className={`inline-block h-1.5 w-1.5 rounded-full ${cliente.meetsMinOrders ? 'bg-[#93C021]' : 'bg-red-500'}`} />
-                              <span className="text-gray-400">+3 pedidos ({cliente.orderCount})</span>
                             </div>
                           </div>
                         </div>
@@ -319,7 +308,7 @@ export default function ClientesAdminPanel() {
                           <span className="text-gray-300 font-medium">{formatBirthday(cliente.birthday)}</span>
                           {cliente.birthdayEligible && (
                             <span className="inline-flex items-center gap-1 rounded-full bg-pink-600/80 px-2 py-0.5 text-xs font-semibold text-white">
-                              10%
+                              {BIRTHDAY_DISCOUNT_PERCENT}%
                             </span>
                           )}
                         </div>
@@ -327,14 +316,6 @@ export default function ClientesAdminPanel() {
                           <div className="flex items-center gap-1">
                             <span className={`inline-block h-1.5 w-1.5 rounded-full ${cliente.isInBirthdayWeek ? 'bg-[#93C021]' : 'bg-red-500'}`} />
                             <span className="text-gray-400">Semana</span>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <span className={`inline-block h-1.5 w-1.5 rounded-full ${cliente.meetsMinMonths ? 'bg-[#93C021]' : 'bg-red-500'}`} />
-                            <span className="text-gray-400">{cliente.monthsRegistered}m</span>
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <span className={`inline-block h-1.5 w-1.5 rounded-full ${cliente.meetsMinOrders ? 'bg-[#93C021]' : 'bg-red-500'}`} />
-                            <span className="text-gray-400">{cliente.orderCount} ped.</span>
                           </div>
                         </div>
                       </div>

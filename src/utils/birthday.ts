@@ -1,8 +1,6 @@
 export const BIRTHDAY_DISCOUNT_PERCENT = 20;
 export const BIRTHDAY_WEEK_LENGTH_DAYS = 7;
 export const BIRTHDAY_COUPON_CODE = 'BIRTHDAY20';
-export const BIRTHDAY_MIN_MONTHS = 1;
-export const BIRTHDAY_MIN_ORDERS = 3;
 export const BIRTHDAY_TIME_ZONE = 'America/Santiago';
 
 const DAY_NAMES_ES = ["domingo", "lunes", "martes", "miercoles", "jueves", "viernes", "sabado"] as const;
@@ -20,6 +18,19 @@ const getTimeZoneDateParts = (date: Date, timeZone: string = BIRTHDAY_TIME_ZONE)
     month: Number.parseInt(monthStr, 10),
     day: Number.parseInt(dayStr, 10),
   };
+};
+
+export const getBirthdayToday = (reference: Date = new Date()): string => {
+  const { year, month, day } = getTimeZoneDateParts(reference);
+  return `${year.toString().padStart(4, '0')}-${month.toString().padStart(2, '0')}-${day.toString().padStart(2, '0')}`;
+};
+
+export const isValidBirthday = (value: string, reference: Date = new Date()): boolean => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || value > getBirthdayToday(reference)) return false;
+  const [year, month, day] = value.split('-').map(Number);
+  if (year < 1 || month < 1 || month > 12 || day < 1) return false;
+  const daysInMonth = [31, (year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0)) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= daysInMonth[month - 1];
 };
 
 export const normalizeDateToBirthdayZone = (date: Date, timeZone: string = BIRTHDAY_TIME_ZONE): Date => {

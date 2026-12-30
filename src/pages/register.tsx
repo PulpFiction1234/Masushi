@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useSupabaseClient } from "@supabase/auth-helpers-react";
 import Seo from "@/components/Seo";
 import { getSupabasePasswordCandidates } from "@/utils/strings";
+import { getBirthdayToday, isValidBirthday } from "@/utils/birthday";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -16,6 +17,7 @@ export default function RegisterPage() {
   const [apellidoMaterno, setApellidoMaterno] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [birthday, setBirthday] = useState("");
   const [password, setPassword] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
   const [successMessage, setSuccessMessage] = useState("");
@@ -28,6 +30,7 @@ export default function RegisterPage() {
   const [resendMessage, setResendMessage] = useState<string | null>(null);
   const [verificationError, setVerificationError] = useState<string | null>(null);
   const [welcomeEmailSent, setWelcomeEmailSent] = useState(false);
+  const [birthdayNotSaved, setBirthdayNotSaved] = useState(false);
 
   const handleResendCode = async () => {
     setResendMessage(null);
@@ -129,6 +132,11 @@ export default function RegisterPage() {
       return;
     }
 
+    if (birthday && !isValidBirthday(birthday)) {
+      setErrorMessage("Ingresa una fecha de cumpleaños válida que no sea futura.");
+      return;
+    }
+
     setLoading(true);
 
     try {
@@ -144,7 +152,8 @@ export default function RegisterPage() {
           name, 
           apellidoPaterno, 
           apellidoMaterno, 
-          phone: fullPhone 
+          phone: fullPhone,
+          birthday: birthday || null,
         }),
       });
       const json = await resp.json().catch(() => null);
@@ -157,6 +166,7 @@ export default function RegisterPage() {
 
       const createdId = json?.userId || null;
       if (createdId) setCreatedUserId(createdId);
+      setBirthdayNotSaved(json?.birthdayNotSaved === true);
 
       const verificationInfo = json?.verification;
       if (verificationInfo?.method === 'custom') {
@@ -361,6 +371,23 @@ export default function RegisterPage() {
             />
           </div>
 
+          <div>
+            <label htmlFor="birthday" className="mb-1 block text-sm text-gray-300">
+              Fecha de cumpleaños (opcional)
+            </label>
+            <input
+              id="birthday"
+              type="date"
+              value={birthday}
+              max={getBirthdayToday()}
+              onChange={(e) => setBirthday(e.target.value)}
+              className="w-full px-3 py-2 rounded bg-[#1a1a1a] text-white"
+            />
+            <p className="mt-1 text-xs text-gray-400">
+              Revisa la fecha: solo podrás registrarla una vez.
+            </p>
+          </div>
+
           <input
             type="password"
             inputMode="numeric"
@@ -451,6 +478,11 @@ export default function RegisterPage() {
                   {resending ? 'Reenviando…' : 'Reenviar código'}
                 </button>
                 {resendMessage && <span className="text-gray-300">{resendMessage}</span>}
+                {birthdayNotSaved && (
+                  <span className="text-amber-300">
+                    Esta cuenta ya existía. Después de verificar tu correo, revisa tu cumpleaños en el perfil y regístralo allí si falta.
+                  </span>
+                )}
               </div>
 
               {verificationError && (

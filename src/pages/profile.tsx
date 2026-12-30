@@ -1,6 +1,6 @@
 ﻿import { useState, useEffect, useMemo, useCallback } from "react";
 import type { IconType } from "react-icons";
-import { FaBirthdayCake, FaCalendarCheck, FaStore, FaIdCard, FaShoppingBag, FaTruck, FaChevronDown } from "react-icons/fa";
+import { FaBirthdayCake, FaCalendarCheck, FaStore, FaTruck, FaChevronDown } from "react-icons/fa";
 import { useRouter } from "next/router";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
@@ -17,8 +17,6 @@ import { REPEAT_ORDER_META_KEY, type RepeatOrderMeta } from "@/utils/repeatOrder
 import {
   BIRTHDAY_DISCOUNT_PERCENT,
   BIRTHDAY_WEEK_LENGTH_DAYS,
-  BIRTHDAY_MIN_MONTHS,
-  BIRTHDAY_MIN_ORDERS,
   getBirthdayWeekBounds,
   formatBirthdayWeekRange,
 } from "@/utils/birthday";
@@ -164,7 +162,6 @@ export default function ProfilePage() {
   const [changingPassword, setChangingPassword] = useState(false);
   const [passwordError, setPasswordError] = useState("");
   const [passwordMessage, setPasswordMessage] = useState("");
-  const [totalOrders, setTotalOrders] = useState(0);
   const [birthdayStatus, setBirthdayStatus] = useState<BirthdayEligibility | null>(null);
   const [birthdayStatusLoading, setBirthdayStatusLoading] = useState(true);
   const [showBirthdayModal, setShowBirthdayModal] = useState(false);
@@ -176,8 +173,6 @@ export default function ProfilePage() {
   const requirementIcons = useMemo<Record<string, IconType>>(
     () => ({
       birthday: FaBirthdayCake,
-      accountAge: FaIdCard,
-      orders: FaShoppingBag,
       window: FaCalendarCheck,
     }),
     [],
@@ -259,8 +254,6 @@ export default function ProfilePage() {
         if (res.ok) {
           const data = await res.json();
           setRecentOrders(data.orders || []);
-          const total = Number(data?.totalOrders);
-          setTotalOrders(Number.isFinite(total) ? total : (Array.isArray(data?.orders) ? data.orders.length : 0));
           await fetchBirthdayStatus();
         }
       } catch (error) {
@@ -304,33 +297,13 @@ export default function ProfilePage() {
         met: Boolean(profile?.birthday),
       },
       {
-        key: "accountAge",
-        label: `Al menos ${BIRTHDAY_MIN_MONTHS} meses con nosotros`,
-        met: birthdayStatus?.requirements?.hasMinAccountAge ?? false,
-        helper: birthdayStatusLoading
-          ? "Cargando..."
-          : birthdayStatus
-          ? `${birthdayStatus.accountAgeMonths} meses`
-          : null,
-      },
-      {
-        key: "orders",
-        label: `${BIRTHDAY_MIN_ORDERS} pedidos completados`,
-        met: birthdayStatus?.requirements?.hasMinOrders ?? false,
-        helper: birthdayStatusLoading
-          ? "Cargando..."
-          : birthdayStatus
-          ? `${birthdayStatus.orderCount} pedidos`
-          : `${totalOrders} pedidos`,
-      },
-      {
         key: "window",
         label: "Estamos en la semana de tu cumpleaños",
         met: birthdayStatus?.withinWindow ?? false,
         helper: birthdayWindowText,
       },
     ],
-    [birthdayStatus, profile?.birthday, totalOrders, birthdayWindowText, birthdayStatusLoading],
+    [birthdayStatus, profile?.birthday, birthdayWindowText],
   );
 
   const birthdayEligibleNow = birthdayStatus?.eligibleNow ?? false;
@@ -722,7 +695,7 @@ export default function ProfilePage() {
                     </div>
                   ) : (
                     <div className="rounded-lg border border-white/10 bg-[#1a1a1a] p-4 text-sm text-gray-300">
-                      El descuento se activará automáticamente cuando cumplas todos los requisitos y aplicará a tu primera compra de la semana de cumpleaños. Puedes revisarlo aquí cuando quieras.
+                      El descuento se activará automáticamente durante tu semana de cumpleaños. Puedes revisarlo aquí cuando quieras.
                     </div>
                   )
                 ) : (

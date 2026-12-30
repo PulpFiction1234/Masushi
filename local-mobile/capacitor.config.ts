@@ -2,7 +2,7 @@ import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
   appId: 'cl.masushi.local',
-  appName: 'Masushi Local',
+  appName: 'MasushiWeb',
   webDir: 'www',
   server: {
     url: 'https://www.masushi.cl',

@@ -3,6 +3,7 @@ import supabaseAdmin from '@/server/supabase';
 import createAndSendCustomVerification from '@/server/customVerification';
 import { buildFullName } from '@/utils/name';
 import { ensureSupabasePassword } from '@/utils/strings';
+import { isValidBirthday } from '@/utils/birthday';
 
 const attemptVerificationSend = async (userId: string, email: string) => {
   const normalized = email.trim().toLowerCase();
@@ -25,13 +26,14 @@ const attemptVerificationSend = async (userId: string, email: string) => {
 export default async function handler(req: NextApiRequest, res: NextApiResponse) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
-  const { email, password, name, phone, apellidoPaterno, apellidoMaterno } = req.body as {
+  const { email, password, name, phone, apellidoPaterno, apellidoMaterno, birthday } = req.body as {
     email?: string;
     password?: string;
     name?: string;
     phone?: string;
     apellidoPaterno?: string;
     apellidoMaterno?: string;
+    birthday?: unknown;
   };
 
   const normalizedEmail = (email || '').trim().toLowerCase();
@@ -45,9 +47,26 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     return res.status(400).json({ error: 'El pin debe tener exactamente 4 dígitos.' });
   }
 
+  if (birthday != null && birthday !== '' && (typeof birthday !== 'string' || !isValidBirthday(birthday))) {
+    return res.status(400).json({ error: 'Ingresa una fecha de cumpleaños válida que no sea futura.' });
+  }
+
   const safePassword = ensureSupabasePassword(rawPassword);
 
   try {
+    const saveBirthday = async (userId: string, fullName: string, phoneNumber: string, date: string | null) => {
+      if (!date) return;
+      const { error: insertError } = await supabaseAdmin.from('profiles').upsert(
+        { id: userId, full_name: fullName, phone: phoneNumber, birthday: date },
+        { onConflict: 'id', ignoreDuplicates: true },
+      );
+      if (insertError) throw insertError;
+
+      const { error: updateError } = await supabaseAdmin.from('profiles')
+        .update({ birthday: date }).eq('id', userId).is('birthday', null);
+      if (updateError) throw updateError;
+    };
+
     const findUserByEmail = async () => {
       let page = 1;
       const perPage = 200;
@@ -75,6 +94,9 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
       // Construir nombre completo de forma segura evitando duplicados
       const nombreCompleto = buildFullName(name?.trim() || '', apellidoPaterno?.trim() || '', apellidoMaterno?.trim() || '') || 'Usuario';
+      const savedBirthday = typeof existingUser.user_metadata?.registration_birthday === 'string'
+        && isValidBirthday(existingUser.user_metadata.registration_birthday)
+        ? existingUser.user_metadata.registration_birthday : null;
 
       const { error: updateErr } = await supabaseAdmin.auth.admin.updateUserById(existingUser.id, {
         password: safePassword,
@@ -84,6 +106,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
           phone: phone || existingUser?.user_metadata?.phone || '',
           apellido_paterno: apellidoPaterno || existingUser?.user_metadata?.apellido_paterno || '',
           apellido_materno: apellidoMaterno || existingUser?.user_metadata?.apellido_materno || '',
+          ...(savedBirthday ? { registration_birthday: savedBirthday } : {}),
         },
       });
 
@@ -92,9 +115,13 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         return res.status(500).json({ error: 'No pudimos actualizar el usuario existente' });
       }
 
+      await saveBirthday(existingUser.id, nombreCompleto, phone || existingUser?.user_metadata?.phone || '', savedBirthday);
       const verification = await attemptVerificationSend(existingUser.id, existingUser.email || normalizedEmail);
 
-      return res.status(200).json({ ok: true, userId: existingUser.id, status: 'existing', verification });
+      return res.status(200).json({
+        ok: true, userId: existingUser.id, status: 'existing', verification,
+        birthdayNotSaved: Boolean(birthday && birthday !== savedBirthday),
+      });
     }
 
     // Construir nombre completo de forma segura evitando duplicados
@@ -109,6 +136,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
         phone: phone || '',
         apellido_paterno: apellidoPaterno || '',
         apellido_materno: apellidoMaterno || '',
+        ...(typeof birthday === 'string' && birthday ? { registration_birthday: birthday } : {}),
       },
     });
 
@@ -122,11 +150,12 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       return res.status(500).json({ error: 'No pudimos crear tu usuario' });
     }
 
+    await saveBirthday(userId, nombreCompleto, phone || '', typeof birthday === 'string' ? birthday : null);
     const verification = await attemptVerificationSend(userId, normalizedEmail);
 
     return res.status(200).json({ ok: true, userId, status: 'created', verification });
   } catch (err: any) {
     console.error('[register] unexpected error', err);
-    return res.status(500).json({ error: err?.message || 'Error registrando usuario' });
+    return res.status(500).json({ error: 'Error registrando usuario. Intenta nuevamente.' });
   }
 }

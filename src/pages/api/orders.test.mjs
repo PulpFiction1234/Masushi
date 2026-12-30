@@ -15,7 +15,7 @@ const detailCode = ts.transpileModule(fs.readFileSync(new URL('../../server/loca
 }).outputText;
 new Function('exports', detailCode)(detailHelpers);
 
-function setup({ duplicate = false, insertConflict = false, emailFails = false, authFails = false, countFails = false, profileCountFails = false, pushFails = false, pushWait = null, customerProfile = { full_name: 'Ana', phone: '56912345678' }, customerProfileError = null } = {}) {
+function setup({ duplicate = false, insertConflict = false, emailFails = false, authFails = false, countFails = false, profileCountFails = false, pushFails = false, pushWait = null, birthdayEligible = false, customerProfile = { full_name: 'Ana', phone: '56912345678' }, customerProfileError = null } = {}) {
   const calls = { email: [], whatsapp: [], local: [], push: [], errors: [], count: [], diagnostics: [], inserts: [] };
   const order = { id: 123, user_id: 'user-id', total: 12000 };
   let lookups = 0;
@@ -93,7 +93,10 @@ function setup({ duplicate = false, insertConflict = false, emailFails = false, 
       formatWindow: () => '19:00 - 19:40',
     },
     '@/utils/checkout': { COSTO_DELIVERY: 0, fmt: (n) => `$${n}`, paymentLabel: (value) => value },
-    '@/server/birthdayEligibility': { BIRTHDAY_COUPON_CODE: 'BIRTHDAY' },
+    '@/server/birthdayEligibility': {
+      BIRTHDAY_COUPON_CODE: 'BIRTHDAY',
+      computeBirthdayEligibility: async () => ({ eligibleNow: birthdayEligible, discountPercent: 20 }),
+    },
     '@/utils/promos': { MASUSHI_DAY_CODE: 'MASUSHI', MASUSHI_DAY_PERCENT: 10, isMasushiDayActive: () => false },
     '@/data/productos': { productos: [] },
   };
@@ -147,6 +150,21 @@ test('new order sends customer email and local app push without WhatsApp', async
   assert.equal(state.calls.whatsapp.length, 0);
   assert.equal(state.calls.diagnostics.length, 0);
   assert.deepEqual(state.res.body.whatsapp, []);
+});
+
+test('birthday discount applies to eligible orders and is rejected outside the birthday week', async () => {
+  const eligible = setup({ birthdayEligible: true });
+  eligible.req.body.coupon_code = 'BIRTHDAY';
+  await eligible.handler(eligible.req, eligible.res);
+  assert.equal(eligible.res.statusCode, 200);
+  assert.equal(eligible.calls.inserts[0].total, 9600);
+  assert.equal(eligible.calls.inserts[0].local_notification_data.discountAmount, 2400);
+
+  const outsideWeek = setup();
+  outsideWeek.req.body.coupon_code = 'BIRTHDAY';
+  await outsideWeek.handler(outsideWeek.req, outsideWeek.res);
+  assert.equal(outsideWeek.res.statusCode, 400);
+  assert.equal(outsideWeek.calls.inserts.length, 0);
 });
 
 test('a count failure sends the confirmation without an incorrect number', async () => {

@@ -1,27 +1,19 @@
 import supabaseAdmin from './supabase';
-import { getCustomerOrderCount } from './customerOrderCount';
 import {
   BIRTHDAY_DISCOUNT_PERCENT,
   BIRTHDAY_COUPON_CODE,
-  BIRTHDAY_MIN_MONTHS,
-  BIRTHDAY_MIN_ORDERS,
   getBirthdayWindow,
   getNextBirthdayWindow,
   isWithinBirthdayWindow,
-  monthsBetween,
   normalizeDateToBirthdayZone,
 } from '@/utils/birthday';
 
 export type BirthdayEligibilityResult = {
   birthday: string | null;
-  accountAgeMonths: number;
-  orderCount: number;
   withinWindow: boolean;
   eligibleNow: boolean;
   requirements: {
     hasBirthday: boolean;
-    hasMinAccountAge: boolean;
-    hasMinOrders: boolean;
   };
   window?: { start: string; end: string } | null;
   nextWindow?: { start: string; end: string } | null;
@@ -34,7 +26,7 @@ export const computeBirthdayEligibility = async (
 ): Promise<BirthdayEligibilityResult> => {
   const { data: profileData, error: profileError } = await supabaseAdmin
     .from('profiles')
-    .select('birthday, created_at, legacy_order_count')
+    .select('birthday')
     .eq('id', userId)
     .maybeSingle();
 
@@ -44,19 +36,13 @@ export const computeBirthdayEligibility = async (
 
   const birthday: string | null = profileData?.birthday ?? null;
   const referenceNormalized = normalizeDateToBirthdayZone(reference);
-  const accountAgeMonths = monthsBetween(profileData?.created_at ?? null, referenceNormalized);
-  const legacyCount = typeof profileData?.legacy_order_count === 'number' ? profileData.legacy_order_count : 0;
-  const orderCount = await getCustomerOrderCount(userId, legacyCount);
   const withinWindow = birthday ? isWithinBirthdayWindow(birthday, referenceNormalized) : false;
 
   const windowRaw = birthday ? getBirthdayWindow(birthday, referenceNormalized) : null;
   const nextWindowRaw = birthday ? getNextBirthdayWindow(birthday, referenceNormalized) : null;
 
   const hasBirthday = Boolean(birthday);
-  const hasMinAccountAge = accountAgeMonths >= BIRTHDAY_MIN_MONTHS;
-  const hasMinOrders = orderCount >= BIRTHDAY_MIN_ORDERS;
-
-  const eligibleNow = hasBirthday && hasMinAccountAge && hasMinOrders && withinWindow;
+  const eligibleNow = hasBirthday && withinWindow;
 
   const serializeWindow = (win: typeof windowRaw) =>
     win
@@ -68,14 +54,10 @@ export const computeBirthdayEligibility = async (
 
   return {
     birthday,
-    accountAgeMonths,
-    orderCount,
     withinWindow,
     eligibleNow,
     requirements: {
       hasBirthday,
-      hasMinAccountAge,
-      hasMinOrders,
     },
     window: serializeWindow(windowRaw),
     nextWindow: serializeWindow(nextWindowRaw),
@@ -83,4 +65,4 @@ export const computeBirthdayEligibility = async (
   };
 };
 
-export { BIRTHDAY_COUPON_CODE, BIRTHDAY_MIN_MONTHS, BIRTHDAY_MIN_ORDERS };
+export { BIRTHDAY_COUPON_CODE };

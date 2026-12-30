@@ -1,4 +1,4 @@
-# Masushi Local para Android
+# MasushiWeb para Android
 
 La app requiere conexión a `https://www.masushi.cl` y una cuenta administradora.
 Los avisos no incluyen datos del cliente. El historial muestra los últimos 14
@@ -22,7 +22,7 @@ Marcar un pedido como ingresado no lo reserva mientras se está procesando.
 
 ## Compilación de prueba
 
-Con el SDK de Android y JDK 17 configurados, desde `local-mobile`:
+Con el SDK de Android y JDK 21 configurados, desde `local-mobile`:
 
 ```powershell
 npx cap sync android
@@ -34,3 +34,8 @@ El APK de prueba se genera en `android/app/build/outputs/apk/debug/`. Una
 distribución definitiva necesita una clave de firma de publicación segura y un
 procedimiento para conservarla. Android puede impedir avisos si la aplicación se
 detiene forzosamente o las notificaciones están desactivadas.
+
+El icono pequeño de notificación es la «M» de Masushi en blanco y transparente,
+como exige Android. Se usa tanto con la app abierta como en segundo plano.
+Los cambios de ese recurso requieren compilar e instalar una nueva versión de
+la aplicación; desplegar solo la web no actualiza el icono del teléfono.
